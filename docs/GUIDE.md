@@ -136,7 +136,7 @@ layer enabled for the source.
 | `search_diff(query, base?)` | Search only files changed vs a base branch, built for code review. (needs `git_integration`) |
 | `history(target?, days?)` | What git says about a file or folder: commits and lines changed (all time and in the last `days`), authors and the bus factor, the files that change in the same commits, and the commits that fixed bugs in it. (needs `git_integration`) |
 | `change_risk(base?)` | What the uncommitted changes, or with `base` a whole branch, touch and may break: changed symbols, outside code that uses them, usual partners left out, tests that reach them, bug history and size. (needs `git_integration`; the graph adds symbols, dependents and tests) |
-| `health(target?, days?)` | The hotspots of a source or folder: code files ranked by commits in `days` times the square root of one plus their branches, with each file's most branched and longest function, and how that ranking did on this repository: scored with the history up to 90 days ago, how many of its top 20 had a fix commit since, against all files. (full profile; needs `git_integration` and the graph) |
+| `health(target?, days?)` | The hotspots of a source or folder: code files ranked by commits in `days` times the square root of one plus their branches, with each file's most branched and longest function and how many of its functions a test reaches (any function in a test file, through calls, up to four calls deep: read from the graph, not run), the hotspots no test reaches, and how that ranking did on this repository: scored with the history up to 90 days ago, how many of its top 20 had a fix commit since, against all files. (full profile; needs `git_integration` and the graph) |
 | `doc_drift(target?, include_possible?)` | The Markdown and reStructuredText of a source, outside fenced code, checked against its files: a link `[text](path)` to a file that does not exist (certain); a path in backticks with a `/` and a code, doc or config extension that matches no file from the doc's folder, the root, or as the end of a file's path (likely); and with `include_possible`, a name that reads as code (`Foo.bar()`, `snake_case`, `CamelCase`) written in no code file (possible). Web links, anchors, placeholders, paths from `/`, links out of the source and the history docs (CHANGELOG, HISTORY, NEWS, RELEASE_NOTES) are not checked. (full profile) |
 | `dead_code(target?, include_low?)` | Functions, methods and types nothing reaches. Two tests, both needed: no `calls`, `uses_type` or `inherits` edge comes to it in the graph, and its name is written once in every file of the source (code, Markdown, JSON, YAML, XML, csproj, XAML and the like), in its own declaration. A name a framework calls by convention is written in many files, an override shares its base's name, a handler named in XAML or a type named in JSON is written there: none of those is reported. Tiers: high, private by convention (a leading underscore or `private`); medium, public (another project may use it); low, listed only with `include_low`: a decorator or attribute on it, `override` or `partial`, a method of a type with a base the graph could not resolve, or a name that is another's with a short prefix (`IsModeBrush` beside `ModeBrush`). Constructors, `main`, dunders and the names the C# compiler binds (`GetEnumerator`, `Dispose`, `AppendLiteral`, `PrintMembers`...) are never reported, nor are tests, docs and data. A file is listed when every symbol in it is and no file imports it. (full profile; needs the graph) |
 
@@ -615,8 +615,11 @@ index, and only the one that owns it does the indexing (see
   in the last 180 days, fix commits, the bus factor (one author behind 80%
   of the commits of a part with 5 or more), clusters of parts more linked
   to each other than to the rest, complexity (the branches of its
-  functions) or hotspots (commits in 180 days times the square root of
-  one plus the branches, the `health` score). Commits come from git
+  functions), hotspots (commits in 180 days times the square root of
+  one plus the branches, the `health` score), or the share of its
+  functions no test reaches through calls within four calls (read from
+  the graph: a call made through a framework, an HTTP route or a
+  subprocess is not seen, so it is a lead, not a coverage report). Commits come from git
   (`git_integration`); a commit touching several files of a part counts
   once. The download button saves the view as an SVG file.
 - **Feedback** (dashboard card): the reports your AI clients filed when

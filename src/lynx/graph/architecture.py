@@ -90,6 +90,8 @@ class Rollup:
 
     def __init__(self, G, root: str):
         self.root = os.path.normpath(os.path.abspath(str(root)))
+        from ..test_reach import reached_by_tests
+        reached = reached_by_tests(G, self.root)
         self.node_file: dict = {}
         self.nodes_by_file: dict = defaultdict(list)
         self.files: dict = {}
@@ -102,13 +104,15 @@ class Rollup:
                 continue
             self.node_file[n] = rel
             self.nodes_by_file[rel].append(n)
-            info = self.files.setdefault(rel, {"lines": 0, "types": 0, "branches": 0})
+            info = self.files.setdefault(rel, {"lines": 0, "types": 0, "branches": 0, "functions": 0, "tested": 0})
             if d.get("kind") == "file":
                 info["lines"] = int(d.get("end_line") or 0)
             elif d.get("kind") == "class":
                 info["types"] += 1
             elif d.get("kind") == "function":
                 info["branches"] += int(d.get("branches") or 0)
+                info["functions"] += 1
+                info["tested"] += n in reached
         # (file, file) -> [calls, uses_type, inherits, imports]. An edge the
         # builder could only guess by name is left out: the map shows what
         # the code says, and counts what it left out.
@@ -203,16 +207,18 @@ class Rollup:
 
     def _sizes(self, tid: str) -> tuple:
         t = self.tree[tid]
+        keys = ("files", "lines", "types", "branches", "functions", "tested")
         if t["kind"] == "file":
             info = self.files[tid]
-            t["files"], t["lines"], t["types"], t["branches"] = 1, info["lines"], info["types"], info["branches"]
+            t.update({"files": 1, "lines": info["lines"], "types": info["types"], "branches": info["branches"],
+                      "functions": info["functions"], "tested": info["tested"]})
         else:
-            f = ln = ty = br = 0
+            sums = [0] * len(keys)
             for c in t["children"]:
-                a, b, c3, c4 = self._sizes(c)
-                f, ln, ty, br = f + a, ln + b, ty + c3, br + c4
-            t["files"], t["lines"], t["types"], t["branches"] = f, ln, ty, br
-        return t["files"], t["lines"], t["types"], t["branches"]
+                for i, v in enumerate(self._sizes(c)):
+                    sums[i] += v
+            t.update(dict(zip(keys, sums)))
+        return tuple(t[k] for k in keys)
 
     def files_under(self, tid: str) -> list:
         out, stack = [], [tid]
@@ -374,6 +380,7 @@ class Rollup:
     def _node(self, t: dict, **extra) -> dict:
         d = {"id": t["id"], "label": t["label"], "name": t["name"], "kind": t["kind"],
              "files": t["files"], "lines": t["lines"], "types": t["types"], "branches": t["branches"],
+             "functions": t["functions"], "tested": t["tested"],
              "open": t["kind"] != "file"}
         d.update({k: v for k, v in extra.items() if v is not None})
         return d

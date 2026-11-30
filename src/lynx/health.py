@@ -31,12 +31,14 @@ CHECK_DAYS = 90
 CHECK_TOP = 20
 
 
-def file_metrics(G, root: str) -> dict:
+def file_metrics(G, root: str, reached: set | None = None) -> dict:
     """Per code file of the graph (path relative to `root`): functions, the
-    sum of their branches, the most branched one, the longest one, lines."""
+    sum of their branches, the most branched one, the longest one, lines,
+    and, given the functions tests reach (lynx/test_reach.py), how many of
+    its own they reach."""
     root = os.path.normpath(os.path.abspath(str(root)))
     out: dict = {}
-    for _, d in G.nodes(data=True):
+    for nid, d in G.nodes(data=True):
         f = d.get("file")
         if not f or d.get("kind") not in ("function", "file"):
             continue
@@ -47,7 +49,7 @@ def file_metrics(G, root: str) -> dict:
         if rel.startswith("..") or is_test_path(rel) or rel.lower().endswith(SECONDARY_SUFFIXES):
             continue
         m = out.setdefault(rel, {"functions": 0, "branches": 0, "max_branches": 0, "max_function": None,
-                                 "longest": 0, "longest_function": None, "lines": 0})
+                                 "longest": 0, "longest_function": None, "lines": 0, "tested": 0})
         if d.get("kind") == "file":
             m["lines"] = int(d.get("end_line") or 0)
             continue
@@ -55,6 +57,8 @@ def file_metrics(G, root: str) -> dict:
         n = (d.get("end_line") or 0) - (d.get("start_line") or 0) + 1
         m["functions"] += 1
         m["branches"] += b
+        if reached is not None and nid in reached:
+            m["tested"] += 1
         if b > m["max_branches"]:
             m["max_branches"], m["max_function"] = b, d.get("label")
         if n > m["longest"]:
@@ -70,8 +74,9 @@ def hotspots(G, root: str, history, *, target: str = "", days: int = 180, limit:
              now: float | None = None) -> dict:
     """The files of `target` (a folder of the source, '' for all) ranked by
     score, and the check of the ranking against the bug history."""
+    from .test_reach import reached_by_tests
     now = now or time.time()
-    metrics = file_metrics(G, root)
+    metrics = file_metrics(G, root, reached_by_tests(G, root))
     t = (target or "").replace("\\", "/").strip("/")
     if t and t != ".":
         metrics = {p: m for p, m in metrics.items() if p == t or p.startswith(t + "/")}
@@ -88,7 +93,10 @@ def hotspots(G, root: str, history, *, target: str = "", days: int = 180, limit:
         rows.append({"path": p, "score": round(_score(recent, m["branches"]), 1), "commits": recent,
                      "fixes": fixes, **m})
     rows.sort(key=lambda r: (-r["score"], r["path"]))
+    for r in rows:
+        r["untested"] = bool(r["functions"]) and not r["tested"]
     return {"target": t or ".", "days": days, "files_scored": len(rows), "files": rows[:limit],
+            "untested_hotspots": [r["path"] for r in rows[:limit] if r["untested"]],
             "check": check(metrics, index, days=days, now=now)}
 
 

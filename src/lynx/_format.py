@@ -311,8 +311,12 @@ def _format_health(source: str, d: dict) -> str:
              f"(score = commits in {d['days']} days x sqrt(1 + branches)), {d['files_scored']} files scored:"]
     for r in rows:
         worst = f"; most branched {r['max_function']} ({r['max_branches']})" if r.get("max_function") else ""
+        reach = (f"; tests reach {r['tested']} of its {r['functions']} functions" if r.get("functions") else "")
         lines.append(f"  {r['score']:>7}  {r['path']}  {r['commits']} commits, {r['branches']} branches, "
-                     f"{r['fixes']} fix commits ever{worst}")
+                     f"{r['fixes']} fix commits ever{worst}{reach}")
+    if d.get("untested_hotspots"):
+        lines.append("  No test reaches any function of: " + ", ".join(d["untested_hotspots"])
+                     + " (from the call graph, 4 calls deep: an inference, no test was run).")
     c = d.get("check") or {}
     if c.get("ok"):
         lines.append(f"  Checked on this repository: scored with the history up to {c['after']} days ago, "

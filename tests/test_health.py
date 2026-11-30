@@ -40,7 +40,7 @@ def test_a_file_sums_its_branches_and_tests_and_docs_are_left_out(tmp_path):
     m = file_metrics(G, tmp_path)
     assert set(m) == {"src/a.py"}
     assert m["src/a.py"] == {"functions": 2, "branches": 12, "max_branches": 9, "max_function": "g",
-                             "longest": 40, "longest_function": "g", "lines": 200}
+                             "longest": 40, "longest_function": "g", "lines": 200, "tested": 0}
 
 
 def test_complex_and_changing_ranks_above_either_alone(tmp_path):

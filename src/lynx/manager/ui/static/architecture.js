@@ -289,25 +289,27 @@
       if (mode === "branches") return part ? part.branches || 0 : 0;
       // the health tool's score: commits in the window x sqrt(1 + branches)
       if (mode === "hotspot") return n && part ? Math.round(n.recent * Math.sqrt(1 + (part.branches || 0))) : 0;
+      if (mode === "untested") return part && part.functions ? Math.round(100 * (1 - part.tested / part.functions)) : 0;
       return null;
     };
     var cuts = [];
-    if (mode === "changes" || mode === "fixes" || mode === "branches" || mode === "hotspot") {
+    if (mode === "untested") cuts = [20, 40, 60, 80];
+    else if (mode === "changes" || mode === "fixes" || mode === "branches" || mode === "hotspot") {
       var vs = [];
       for (var id in nodeEls) { var v = val(id); if (v > 0) vs.push(v); }
       vs.sort(function (a, b) { return a - b; });
       cuts = [0.2, 0.4, 0.6, 0.8].map(function (q) { return vs.length ? vs[Math.floor(q * (vs.length - 1))] : 0; });
     }
-    var unit = {changes: "changes", fixes: "fixes", branches: "branches", hotspot: "hotspot"}[mode];
+    var unit = {changes: "changes", fixes: "fixes", branches: "branches", hotspot: "hotspot", untested: "% untested"}[mode];
     for (var key in nodeEls) {
       var g = nodeEls[key], n = g._node, color = null, text = "";
-      if (mode === "changes" || mode === "fixes" || mode === "branches" || mode === "hotspot") {
+      if (mode === "changes" || mode === "fixes" || mode === "branches" || mode === "hotspot" || mode === "untested") {
         var x = val(key);
         if (x > 0) {
           var step = 0;
           while (step < 4 && x > cuts[step]) step++;
           color = BLUES[step];
-          text = x + " " + unit;
+          text = mode === "untested" ? x + unit : x + " " + unit;
         }
       } else if (mode === "bus") {
         var o = data.nodes[key];
@@ -334,6 +336,13 @@
   }
 
   function legendHtml(mode, cuts, data) {
+    if (mode === "untested") {
+      return '<div class="font-semibold text-slate-700 mb-1">Functions no test reaches</div>' +
+             '<div class="mb-1">Share of a part\'s functions that no test function reaches within 4 calls. From the call graph: an inference, no test was run.</div>' +
+             ["1-20%", "21-40%", "41-60%", "61-80%", "81-100%"].map(function (r, i) {
+               return '<span class="mr-2 whitespace-nowrap"><i class="sw" style="background:' + BLUES[i] + '"></i>' + r + "</span>";
+             }).join("");
+    }
     if (mode === "changes" || mode === "fixes" || mode === "branches" || mode === "hotspot") {
       var title = {changes: "Commits in the last " + (data ? data.days : 180) + " days",
                    fixes: "Fix commits, by message, all time",
