@@ -2,7 +2,41 @@
 
 ## Unreleased
 
+### Added
+
+LynxManager has an Architecture page: the code graph rolled up to folders,
+for a person who wants to see how a codebase hangs together. Each folder of
+a view gets a column by its longest chain of dependencies, so what it uses
+stands to its right and the foundations line up at the right edge. Inside a
+set of folders that reach each other the links that point back are drawn in
+red, lightest first in the side panel, as the places where the cycle could
+be cut. A folder opens on its children, with the code outside it that uses
+it or that it uses at its sides. A view with more than 24 parts draws only
+the red lines until asked, and any part can be seen alone with what uses it
+at its left and what it uses at its right. A line opens the calls, type
+uses, bases and imports behind it, with file and line. Links the graph could
+only guess by name are left out of the map and counted. A folder with too
+many children groups those that share a dotted name (`X.Net`, `X.Net.Core`
+and `X.Net.Relay` under `Net`). The layout comes from the server and is the
+same on every visit; the page draws it in SVG with no library.
+
 ### Fixed
+
+A C# file sees the types of the projects its project references, directly
+or through others, and no other. The graph read `ProjectReference` nowhere,
+so a name could bind to a namesake in a project the build never lets the
+file see: on the private library a `content.Add(..)` in an atlas reader
+reached `BenchContent.Add` in seven benchmarks, and the global `Logbook` of
+an AOT probe hid the library's own `LogBook`. The references of a csproj
+and of the Directory.Build files above it are followed, and a project whose
+references name an MSBuild property (`$(Root)..`) keeps the lookup it had.
+On the same library 1,414 calls, 2,626 type uses and one base went, every
+one of them into a project the caller's project does not reference, and
+900 calls, 465 type uses and one base came in their place, mostly the
+`LogBook` and `ProfilerMarker` of the foundation project the namesakes had
+hidden. On the architecture map of that library the links from src into
+the benchmarks are gone; the 19 references left from src into tests come
+from Unity sources that have no csproj, and so still see every project.
 
 C# calls follow the compiler's binding in five more places. An extension
 method on a type outside the codebase is found from a receiver of that
