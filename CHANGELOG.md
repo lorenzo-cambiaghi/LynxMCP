@@ -4,6 +4,15 @@
 
 ### Added
 
+`lynx brief` writes a short map of a codebase into the file its agents
+already read (`--write CLAUDE.md` or `AGENTS.md`), between two markers
+and leaving the rest of the file alone: the build and test commands of the
+root manifests, the languages, the top-level parts from the foundations up
+with the parts each uses most and the hubs (and, when one part holds half
+the code or more, that part's own parts), the cycles with their lightest
+links, and with git the hotspots and the parts that change together while
+their code has no link. About 30 lines on a 1.4-million-line library.
+
 A `doc_drift` tool (full profile), `lynx doc-drift [PATH]` and a playground
 panel check a source's Markdown against its files: a link to a file that
 does not exist is certain; a path in backticks with a `/` and a code, doc
