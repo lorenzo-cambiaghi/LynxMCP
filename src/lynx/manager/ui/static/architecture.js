@@ -718,7 +718,7 @@
         h.push("<h3>Defines</h3>");
         dt.defines.slice(0, 40).forEach(function (t) {
           h.push('<div class="flex justify-between gap-2 px-1.5"><span class="truncate font-mono text-xs">' + esc(t.label) +
-                 '</span><span class="text-xs text-slate-400">' + esc((t.kind || "").replace("_declaration", "")) + " :" + esc(t.line) + "</span></div>");
+                 '</span><span class="text-xs text-slate-400">' + esc((t.kind || "").replace(/_(declaration|definition)$/, "")) + " :" + esc(t.line) + "</span></div>");
         });
       }
       if (dt.largest && dt.largest.length) {
