@@ -1180,6 +1180,42 @@ def _cmd_connect(args) -> int:
     return 0 if res.ok else 1
 
 
+def _cmd_brief(args) -> int:
+    """`lynx brief`: a short map of a codebase for the agents that work in
+    it, printed, or written into CLAUDE.md / AGENTS.md between its markers
+    (lynx/brief.py). Reads the graph on disk and git; no index to load."""
+    from .brief import build, write
+    from .history import GitHistory, store_for
+    from .query_cli import _GitOnly, _is_codebase, resolve_backend
+
+    manager = _GitOnly(_load_config_or_exit(getattr(args, "config", None)))
+
+    def has_graph(b):
+        return _is_codebase(b) and (b.source_config.get("graph") or {}).get("enabled")
+
+    source, err = resolve_backend(manager, getattr(args, "source", None), has_graph,
+                                  "codebase source with the graph")
+    if err:
+        print(f"error: {err}", file=sys.stderr)
+        return 2
+    G = manager._graph(source)
+    if G is None:
+        print(f"error: source {source!r} has no graph on disk yet: `lynx graph build --source {source}`",
+              file=sys.stderr)
+        return 2
+    b = manager.backends[source]
+    cfg = b.source_config
+    history = (GitHistory(cfg["path"], store_for(b.storage_dir))
+               if (cfg.get("git_integration") or {}).get("enabled") else None)
+    text = build(cfg["path"], G, history=history)
+    if getattr(args, "write", None):
+        how = write(args.write, text)
+        print(f"{how} the Lynx brief in {args.write}")
+    else:
+        print(text, end="")
+    return 0
+
+
 def _cmd_update(args) -> int:
     """Check PyPI for updates and upgrade Lynx automatically."""
     from .updater import wait_for_exit
@@ -1285,6 +1321,7 @@ _DISPATCH = {
     "migrate-config": _cmd_migrate_config,
     "connect": _cmd_connect,
     "update": _cmd_update,
+    "brief": _cmd_brief,
 }
 
 # The retrieval / navigation commands all route through one handler; their

@@ -145,6 +145,17 @@ Every one of these is also a command: replace the underscores with hyphens
 same answer, rendered by the same code. See
 [Command-line interface](#command-line-interface).
 
+`lynx brief` has no tool of its own: it writes what the agents should know
+before their first question into the file they already read. It prints, or
+with `--write CLAUDE.md` (or `AGENTS.md`) puts between two markers, a short
+map of the source: the build and test commands of its root manifests, its
+languages, its top-level parts from the foundations up (and the parts of
+the one holding half the code or more) with the parts each uses most and
+the hubs, its cycles with their lightest links, and, with git, its hotspots
+and the parts that change together while their code has no link. What is
+outside the markers stays as it was; the next `--write` replaces what is
+inside.
+
 `export_graph` draws the call graph, so, like `graph_query`, it is
 registered only when the graph layer is on. It is also the one tool here
 that *writes* (a report file); the rest are read-only. `module_summary`

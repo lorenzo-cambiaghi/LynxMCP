@@ -362,6 +362,17 @@ def _build_parser() -> argparse.ArgumentParser:
 
     _add_query_parsers(sub)
 
+    sp_brief = sub.add_parser(
+        "brief",
+        help="A short map of the codebase for CLAUDE.md / AGENTS.md: commands, parts "
+             "from the foundations up, hubs, cycles, hotspots, files that change together.",
+    )
+    sp_brief.add_argument("--config", "-c", metavar="PATH")
+    sp_brief.add_argument("--source", "-s", metavar="NAME", help="Codebase source with the graph.")
+    sp_brief.add_argument("--write", metavar="FILE",
+                          help="Write it into FILE (CLAUDE.md, AGENTS.md) between its markers, "
+                               "keeping the rest of the file; without it, print it.")
+
     sp_status = sub.add_parser("status", help="Show RAG status per source")
     sp_status.add_argument("--config", "-c", metavar="PATH")
     sp_status.add_argument(
