@@ -58,7 +58,6 @@ _RUNTIME = frozenset({"main", "Main", "__init__", "__main__", "__new__", "setUp"
                       "Finalize", "GetPinnableReference", "Slice"})
 _DEP = ("calls", "uses_type", "inherits")
 _NAMESPACES = frozenset({"namespace_declaration", "file_scoped_namespace_declaration", "namespace_definition"})
-_BASES = re.compile(r"^\s*(?:[\w\[\]\s]*\s)?(?:class|struct|record|interface)\s+\w+[^:(\n]*(?:\(([^)]*)\)|:\s*([^{\n]+))")
 _IMPORT = ("imports", "imports_from")
 MAX_BYTES = 2_000_000
 
@@ -115,22 +114,18 @@ def _companion(name: str, siblings, counts) -> bool:
     return name.startswith("On") and name.endswith(("Changed", "Changing"))
 
 
-def _outside_base(G, nid, f, label, line_of, owners) -> bool:
+def _outside_base(G, f, label, owners) -> bool:
     """A method of a type that names more bases than the graph resolved: one
-    of them is outside the codebase and may call it."""
+    of them is outside the codebase and may call it. The bases are the ones
+    the parser read (`bases` on the type), not a guess from its line."""
     if "." not in label:
         return False
     owner = owners.get((f, label.rsplit(".", 1)[0]))
     if owner is None:
         return False
-    od = G.nodes[owner]
-    m = _BASES.match(line_of(f, od.get("start_line") or 0))
-    if not m:
-        return False
-    listed = [b.strip() for b in (m.group(1) or m.group(2) or "").split(",")
-              if b.strip() and b.strip() not in ("object", "where")]
+    listed = G.nodes[owner].get("bases") or 0
     resolved = sum(1 for _, _, e in G.out_edges(owner, data=True) if e.get("relation") == "inherits")
-    return len(listed) > resolved
+    return listed > resolved
 
 
 def dead_code_of(G, source_config: dict, *, target: str = "", include_low: bool = False,
@@ -231,7 +226,7 @@ def find(G, root: str, counts: Counter, *, target: str = "", include_low: bool =
                 or re.search(r"\b(override|partial)\b", decl)
                 # a private member is no base's to call or override
                 or (kind == "function" and not re.search(r"\bprivate\b", decl)
-                    and _outside_base(G, nid, f, label, line_of, owners))
+                    and _outside_base(G, f, label, owners))
                 or _companion(name, names_in.get(rel, ()), counts)):
             tier = "low"
         elif name.startswith("_") or re.search(r"\bprivate\b", decl):

@@ -18,7 +18,10 @@ FILES = {
         "def main():\n    run()\n    build()\n"),
     "app/embed.py": (
         "from somewhere import BaseEmbedding\n\n\n"
-        "class Emb(BaseEmbedding):\n    def _aget_query_thing(self):\n        return 1\n"),
+        "class Emb(BaseEmbedding):\n    def _aget_query_thing(self):\n        return 1\n\n\n"
+        # object is no base that calls anything
+        "class Plain(object):\n    def untouched_too(self):\n        return 2\n\n\n"
+        "def make():\n    return Plain()\n"),
     "app/lonely.py": "def lonely_one():\n    return 1\n\n\ndef lonely_two():\n    return 2\n",
     "settings.json": '{"handler": "named_in_config"}\n',
     "tests/test_core.py": "from app.core import run\n\n\ndef test_run():\n    run()\n\n\ndef helper_nobody_calls():\n    pass\n",
@@ -33,10 +36,14 @@ FILES = {
         "}\n"
         "public struct TextHandler {\n  public void AppendLiteral(string s) { }\n}\n"
         "public static class VectorExtras {\n  public static int Twice(this int x) => x * 2;\n}\n"
-        "public class Caller {\n  public int Go() { new Maps(); new Derived(); return 3.Twice(); }\n}\n"
+        "public class Caller {\n  public int Go() { new Maps(); new Derived(); new Primary(1, \"\"); new Mover();"
+        " return 3.Twice(); }\n}\n"
         # the base is the codebase's, the method it overrides is its outside base's
         "public class Middle : OutsideBase { }\n"
-        "public class Derived : Middle {\n  public override void OnlyHere() { }\n}\n"),
+        "public class Derived : Middle {\n  public override void OnlyHere() { }\n}\n"
+        # a primary constructor names no base; an attribute above a type does not hide its base
+        "public class Primary(int x, string y) {\n  public void Untouched() { }\n}\n"
+        "[System.Serializable]\npublic class Mover : MonoBehaviour {\n  public void LateTick() { }\n}\n"),
 }
 
 
@@ -60,14 +67,15 @@ def test_only_what_nothing_names_is_reported_with_its_tier(tmp_path):
     # its member is called. named_in_config is written in settings.json.
     assert got == {("_forgotten", "high"), ("Maps.NeverCalledAtAll", "high"), ("orphan_public", "medium"),
                    ("lonely_one", "medium"), ("lonely_two", "medium"), ("Caller", "medium"),
-                   ("TextHandler", "medium")}, got
+                   ("TextHandler", "medium"), ("Primary.Untouched", "medium"),
+                   ("Plain.untouched_too", "medium"), ("make", "medium")}, got
     assert out["files"] == [{"path": "app/lonely.py", "symbols": 2, "tier": "medium"}]
 
 
 def test_what_a_framework_or_a_convention_may_call_is_low_and_listed_only_when_asked(tmp_path):
     low = {s["label"] for s in _find(tmp_path, include_low=True)["symbols"] if s["tier"] == "low"}
     assert low == {"wired_by_decorator", "Emb._aget_query_thing", "Maps.ModeBrushing", "Maps.IsModeBrushing",
-                   "Maps.Started", "Derived.OnlyHere"}, low
+                   "Maps.Started", "Derived.OnlyHere", "Mover.LateTick"}, low
 
 
 def test_an_edge_in_the_graph_is_enough_whatever_the_text_says(tmp_path):

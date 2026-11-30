@@ -2771,6 +2771,15 @@ def extract_file(abs_path: str, content: str) -> "Optional[dict]":
     edges = [e for e in edges if e.get("relation") != "_spec"]
     if specs:
         nodes[0]["import_specs"] = [list(s) for s in specs]
+    # How many bases each type names, resolved or not: a type that names
+    # more than the graph links it to has one outside the code (dead_code).
+    named: dict = {}
+    for ri in raw_inherits:
+        if ri["base_name"] != "object":
+            named.setdefault(ri["child"], set()).add(ri["base_name"])
+    for n in nodes:
+        if n["id"] in named:
+            n["bases"] = len(named[n["id"]])
 
     return {
         "file_id": file_id,
