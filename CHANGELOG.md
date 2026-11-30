@@ -4,6 +4,17 @@
 
 ### Added
 
+A `doc_drift` tool (full profile), `lynx doc-drift [PATH]` and a playground
+panel check a source's Markdown against its files: a link to a file that
+does not exist is certain; a path in backticks with a `/` and a code, doc
+or config extension that matches no file, also as the end of a file's
+path (`graph/query.py`), is likely; on request, a name that reads as code
+and no code file writes is possible. Fenced code, web links, placeholders,
+paths from `/`, links to other repositories and history docs such as the
+CHANGELOG are left alone. On a private library of 296 docs it finds one
+broken link, to a README that is gone, and 328 paths that match no file,
+most of them in two working logs that name other applications' files.
+
 A `dead_code` tool (full profile), `lynx dead-code [PATH]` and a
 playground panel list the functions, methods and types nothing reaches:
 no call, type use or base comes to them in the graph, and their name is
