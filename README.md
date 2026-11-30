@@ -215,8 +215,8 @@ The tool surface is fixed regardless of how many sources you configure, split in
 | Profile | Tools | Schema size |
 |---|---|---|
 | `core` (7) | `search`, `describe_symbol`, `module_summary`, `find_usages`, `impact`, plus the two hook tools (`prompt_hook`, `read_guard`) | ~1,500 tokens |
-| `standard` (12, default) | `core` + `find_definition`, `find_similar`, `graph_query`, `repo_overview`, `search_diff` | ~2,650 tokens |
-| `full` (19) | `standard` + `deep_search`, `find_tests_for`, `export_graph`, `feedback`, `list_sources`, `get_rag_status`, `update_source_index` | ~4,050 tokens |
+| `standard` (13, default) | `core` + `find_definition`, `find_similar`, `graph_query`, `repo_overview`, `search_diff`, `history` | ~2,800 tokens |
+| `full` (20) | `standard` + `deep_search`, `find_tests_for`, `export_graph`, `feedback`, `list_sources`, `get_rag_status`, `update_source_index` | ~4,200 tokens |
 
 Select a profile with `--profile core|standard|full`, `LYNX_TOOL_PROFILE`, or `tools.profile` / `tools.include` in `config.json`. Every tool is also a CLI subcommand (`lynx search ...`, `lynx find-definition ApplyDamage`, `lynx impact ApplyDamage`, `lynx graph query --op callers --symbol ApplyDamage`) with `--json` for scripts.
 
@@ -237,6 +237,7 @@ Select a profile with `--profile core|standard|full`, `LYNX_TOOL_PROFILE`, or `t
 | `graph_query(operation, symbol?, depth?)` | standard | `callers`, `callees`, `subclasses`, `superclasses` (the whole hierarchy in one call with `depth` 1-10), `imports`, `neighbors`, `shortest_path`, `overview`, `surprising_connections`, `audit` (a C# package's SOLID findings, each with the files its refactor touches), `status`. |
 | `repo_overview()` | standard | Languages, frameworks, entry points and build/test/run commands. |
 | `search_diff(query, base?)` | standard | Search scoped to files changed against a base branch, useful for code review. |
+| `history(target?, days?)` | standard | From git, before an edit: how often a file or folder changes, who wrote it, the files that usually change in the same commits, and its fix commits. |
 | `deep_search(queries, source?)` | full | Tries multiple query phrasings in sequence when a single `search` is weak. |
 | `find_tests_for(symbol)` | full | Tests covering a symbol directly or through the call graph. |
 | `export_graph(target, mode?)` | full | Exports a self-contained offline HTML view of a symbol's blast radius or a file hub. |

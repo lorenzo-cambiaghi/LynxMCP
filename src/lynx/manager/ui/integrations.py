@@ -189,12 +189,16 @@ def render_rules_for_sources(
         lines.append("## Code-aware structural queries (graph layer enabled)")
         lines.append("")
         lines.extend(structural)
+    if has_git and (has("search_diff") or has("history")):
+        lines.append("")
+        lines.append("## Git-aware tools (git_integration enabled)")
+        lines.append("")
     if has_git and has("search_diff"):
-        lines.append("")
-        lines.append("## Diff-aware search (git_integration enabled)")
-        lines.append("")
         lines.append("- `search_diff(query)`: search only in files changed vs `main`.")
         lines.append("  Use during code review: 'I changed the discount logic; what else uses the same formula?'")
+    if has_git and has("history"):
+        lines.append("- `history(target)`: before editing a file, the files that usually change with it,")
+        lines.append("  who wrote it and its fix commits. Check the files it names when your change is done.")
     lines.append("")
     lines.append("## How to search")
     lines.append("")

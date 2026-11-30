@@ -36,6 +36,7 @@ from ._format import (
     _format_impact,
     _format_module_summary,
     _format_repo_overview,
+    _format_history,
     _format_search_diff,
     _format_similar_results,
     _format_test_results,
@@ -380,6 +381,47 @@ def _cmd_search_diff(args, build_manager, muted) -> int:
                     {"query": args.query, **data})
 
 
+class _HistoryOnly:
+    """What `lynx history` reads: each source's path and the folder of its
+    index, with no index opened. Git answers in a second what loading the
+    index of a 1.4-million-line library took 90 seconds to get to."""
+
+    def __init__(self, config):
+        from pathlib import Path
+        from types import SimpleNamespace
+        self.backends = {
+            name: SimpleNamespace(type_name=cfg.get("type"), source_config=cfg,
+                                  storage_dir=Path(config.storage_path) / name)
+            for name, cfg in config.sources.items()
+        }
+
+    def history(self, source, target="", days=180):
+        from .history import GitHistory, store_for
+        b = self.backends[source]
+        return GitHistory(b.source_config["path"], store_for(b.storage_dir)).summary(target, days=days)
+
+
+def _cmd_history(args, build_manager, muted) -> int:
+    from .cli import _emit_json, _load_config_or_exit
+
+    as_json = bool(getattr(args, "as_json", False))
+    manager = _HistoryOnly(_load_config_or_exit(getattr(args, "config", None)))
+    source, err = resolve_backend(manager, getattr(args, "source", None), _has_git,
+                                  "git-enabled codebase source")
+    if err:
+        if as_json:
+            _emit_json({"ok": False, "operation": "history", "source": None, "error": err})
+        else:
+            print(f"error: {err}", file=sys.stderr)
+        return 2
+    ctx = _Ctx(manager, source, as_json)
+    try:
+        data = manager.history(source, args.target, days=args.days)
+    except Exception as e:
+        return _failed(ctx, "history", e)
+    return _deliver(ctx, "history", _format_history(source, data), data)
+
+
 _DISPATCH = {
     "deep-search": _cmd_deep_search,
     "find-definition": _cmd_find_definition,
@@ -391,6 +433,7 @@ _DISPATCH = {
     "repo-overview": _cmd_repo_overview,
     "module-summary": _cmd_module_summary,
     "search-diff": _cmd_search_diff,
+    "history": _cmd_history,
 }
 
 # The commands this module serves, for `cli.py` to route on without

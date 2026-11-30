@@ -180,6 +180,7 @@ from ._format import (
     _format_repo_overview,
     _format_similar_results,
     _format_search_diff,
+    _format_history,
 )
 
 
@@ -1034,6 +1035,23 @@ def _register_combined_tools(mcp, manager, *, has_graph: bool = False):
             except Exception as e:
                 return f"Error: {e}"
             return _format_search_diff(src, out)
+
+        _desc_history = _tool_desc("history")
+
+        @mcp.tool(name="history", description=_desc_history, annotations=_ANN_READ)
+        def _history(
+            target: Annotated[str, Field(description=_param("history.target"))] = "",
+            source: _SourceArg = None,
+            days: Annotated[int, Field(description=_param("history.days"))] = 180,
+        ) -> str:
+            try:
+                src = _resolve_source(
+                    manager, source, predicate=_has_git, kind="git-enabled codebase source"
+                )
+                out = manager.history(src, target, days=max(1, min(int(days), 3650)))
+            except Exception as e:
+                return f"Error: {e}"
+            return _format_history(src, out)
 
 
 class LynxServer(FastMCP):

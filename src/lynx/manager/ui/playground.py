@@ -24,6 +24,7 @@ from ..._format import (
     _format_outline_results,
     _format_deep_response,
     _format_describe_symbol,
+    _format_history,
     _format_impact,
     _format_module_summary,
     _format_repo_overview,
@@ -426,6 +427,14 @@ def _register_playground_routes(app) -> None:
             lambda: _format_module_summary(
                 target, mgr.module_summary(source, target, limit=int(limit)),
             ),
+        )
+
+    @app.post("/api/playground/history")
+    def pg_history(source: str = Form(...), target: str = Form(""), days: int = Form(180)):
+        mgr, err = _mgr_or_err()
+        if err: return err
+        return _tool_text(
+            lambda: _format_history(source, mgr.history(source, target, days=max(1, int(days)))),
         )
 
     @app.post("/api/playground/repo_overview")

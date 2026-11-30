@@ -108,6 +108,10 @@ TOOL_DESCRIPTIONS = {
         "(auto-detected main / master / develop). For code review: what else in my "
         "change uses this formula? Returns the base, the modified files and the hits."
     ),
+    "history": (
+        "Before changing a file or folder: how often it changes, who wrote it, the "
+        "files that usually change with it, and its fix commits (from git)."
+    ),
     "feedback": (
         "Report that the index could not answer you, before giving up. Appended to "
         "a local log (never uploaded) so the index owner can tune sources and "
@@ -204,6 +208,9 @@ PARAM_DESCRIPTIONS = {
     "search_diff.query": "What the code does, in plain words.",
     "search_diff.base": "Base branch; default auto-detected.",
     "search_diff.top_k": "Max hits.",
+
+    "history.target": "File or folder; empty for the whole source.",
+    "history.days": "Window for recent churn, in days.",
 }
 
 

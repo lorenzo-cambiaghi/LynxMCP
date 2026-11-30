@@ -1345,6 +1345,27 @@ class CodebaseBackend(SourceBackend):
         from ..overview import build_overview
         return build_overview(self.source_config["path"])
 
+    def _git_history(self):
+        """The source's git history store (lynx/history.py), next to its index."""
+        if not (self.source_config.get("git_integration") or {}).get("enabled"):
+            raise ValueError(f"source {self.name!r} has git_integration off: no history to read")
+        h = self.__dict__.get("_history")
+        if h is None:
+            from ..history import GitHistory, store_for
+            h = self.__dict__["_history"] = GitHistory(self.source_config["path"], store_for(self.storage_dir))
+        return h
+
+    def history(self, target: str = "", days: int = 180) -> dict:
+        """What git says about a file or folder of the source: churn, owners,
+        the files that change with it, fix commits (lynx/history.py)."""
+        self._before_read()
+        return self._git_history().summary(target, days=days)
+
+    def history_stats(self, days: int = 180) -> dict:
+        """Per file: commits, fix commits, authors, last change, recent churn."""
+        self._before_read()
+        return self._git_history().file_stats(days=days)
+
     def export_graph(self, mode: str, target: str, *, depth: int = 2) -> dict:
         """Render a self-contained graph view (see graph/render.py).
 

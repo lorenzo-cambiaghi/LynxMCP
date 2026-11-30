@@ -198,6 +198,17 @@ def _add_query_parsers(sub) -> None:
     )
     sp_diff.add_argument("--top-k", "-k", type=int, default=8)
 
+    sp_hist = sub.add_parser(
+        "history",
+        help="What git says about a file or folder: churn, owners, the files "
+             "that change with it, fix commits.",
+    )
+    sp_hist.add_argument("target", nargs="?", default="", metavar="PATH",
+                         help="File or folder in the source; omit for the whole source.")
+    _common(sp_hist, source_help="Git-enabled codebase source.")
+    sp_hist.add_argument("--days", type=int, default=180,
+                         help="Window for recent churn and hotspots (default 180).")
+
 
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(

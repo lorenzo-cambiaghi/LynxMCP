@@ -1,0 +1,313 @@
+"""The git history of a codebase source: how often its files change, who
+wrote them, which files change together, and which commits fixed bugs.
+
+The history lives in a small SQLite store next to the source's index. Each
+question first brings it up to date, reading only the commits made since
+the last one, so it is never behind the checkout. Paths follow renames: the
+commits of `old.py` count for the file now called `new.py`. Everything is
+git and SQL, with no model.
+
+What the numbers mean:
+
+- churn: lines added plus lines removed, over a window of days;
+- co-change: two files changed by the same commit, counted over the commits
+  of a normal size (a commit touching more than LARGE_COMMIT files is a
+  sweep, a rename or a reformat, and ties nothing together);
+- owners: authors by the commits they made to the target, one per email
+  (or per name when a commit has none), as the repository's .mailmap maps
+  them; the bus factor is the fewest authors behind 80% of those commits;
+- fix commits: commits whose message says fix, bug, hotfix, regression or
+  crash (`fix:` and `fix(..):` included). A rule on words, and said so.
+"""
+from __future__ import annotations
+
+import hashlib
+import os
+import re
+import sqlite3
+import subprocess
+import threading
+import time
+from pathlib import Path
+
+LARGE_COMMIT = 40
+FIX_MESSAGE = re.compile(r"(?i)(^(fix|hotfix|bugfix)(\([^)]*\))?!?:)|\b(fix|fixes|fixed|bug|bugs|bugfix|hotfix|regression|crash)\b")
+_SCHEMA = 1
+_SEP_RECORD, _SEP_FIELD = "\x1e", "\x1f"
+
+
+def _rename(path: str):
+    """(old, new) for a numstat path that records a rename, else None:
+    `old => new` or `src/{a => b}/f.py`."""
+    if " => " not in path:
+        return None
+    if "{" in path and "}" in path:
+        head, rest = path.split("{", 1)
+        inner, tail = rest.split("}", 1)
+        old, new = inner.split(" => ", 1)
+        return (head + old + tail).replace("//", "/"), (head + new + tail).replace("//", "/")
+    old, new = path.split(" => ", 1)
+    return old, new
+
+
+def store_for(source_storage_dir) -> Path:
+    """Where a source's history lives: next to its index."""
+    return Path(source_storage_dir) / "history" / "history.sqlite"
+
+
+class GitHistoryError(RuntimeError):
+    """The source is not in a git repository, or git is missing."""
+
+
+class GitHistory:
+    def __init__(self, source_path, store_path):
+        self.source = os.path.normpath(os.path.abspath(str(source_path)))
+        self.store_path = Path(store_path)
+        self._lock = threading.Lock()
+        self._top = None
+        self._prefix = None
+
+    # ------------------------------------------------------------------
+    # git and the store
+    # ------------------------------------------------------------------
+
+    def _git(self, *args, check=True) -> str:
+        try:
+            r = subprocess.run(["git", "-C", self.source, *args], capture_output=True, text=True,
+                               encoding="utf-8", errors="replace",
+                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        except FileNotFoundError as e:
+            raise GitHistoryError("git is not installed or not on PATH") from e
+        if check and r.returncode != 0:
+            raise GitHistoryError(r.stderr.strip() or f"git {args[0]} failed")
+        return r.stdout
+
+    def _is_ancestor(self, a: str, b: str) -> bool:
+        r = subprocess.run(["git", "-C", self.source, "merge-base", "--is-ancestor", a, b], capture_output=True,
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        return r.returncode == 0
+
+    def _locate(self) -> None:
+        if self._top is not None:
+            return
+        top = self._git("rev-parse", "--show-toplevel").strip()
+        if not top:
+            raise GitHistoryError(f"{self.source} is not in a git repository")
+        self._top = os.path.normpath(top)
+        rel = os.path.relpath(self.source, self._top).replace("\\", "/")
+        self._prefix = "" if rel == "." else rel.rstrip("/") + "/"
+
+    def _connect(self) -> sqlite3.Connection:
+        self.store_path.parent.mkdir(parents=True, exist_ok=True)
+        # Several Lynx processes can serve one index (owner and followers).
+        db = sqlite3.connect(str(self.store_path), timeout=30)
+        db.executescript("""
+            CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
+            CREATE TABLE IF NOT EXISTS commits (id INTEGER PRIMARY KEY, hash TEXT UNIQUE, ts INTEGER,
+                author TEXT, author_key TEXT, subject TEXT, fix INTEGER, nfiles INTEGER);
+            CREATE TABLE IF NOT EXISTS changes (commit_id INTEGER, path TEXT, added INTEGER, deleted INTEGER);
+            CREATE INDEX IF NOT EXISTS changes_path ON changes(path);
+            CREATE INDEX IF NOT EXISTS changes_commit ON changes(commit_id);
+        """)
+        return db
+
+    def _meta(self, db, key):
+        row = db.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
+        return row[0] if row else None
+
+    def update(self) -> dict:
+        """Read the commits since the last update (all of them the first
+        time, or when the branch no longer contains the last one read)."""
+        self._locate()
+        with self._lock:
+            db = self._connect()
+            try:
+                head = self._git("rev-parse", "--verify", "-q", "HEAD", check=False).strip()
+                if not head:
+                    return {"commits": 0, "read": 0}
+                last = self._meta(db, "head")
+                if self._meta(db, "schema") != str(_SCHEMA) or self._meta(db, "prefix") != self._prefix:
+                    last = None
+                if last == head:
+                    return {"commits": db.execute("SELECT count(*) FROM commits").fetchone()[0], "read": 0}
+                # A last commit the branch no longer contains (a rebase, a
+                # checkout of another branch): read the branch again.
+                incremental = bool(last) and self._is_ancestor(last, head)
+                if not incremental:
+                    db.executescript("DELETE FROM commits; DELETE FROM changes; DELETE FROM meta;")
+                rng = f"{last}..{head}" if incremental else head
+                args = ["-c", "core.quotepath=off", "log", "--no-merges", "--numstat", "-M", "--no-color",
+                        "--format=%x1e%H%x1f%at%x1f%aN%x1f%aE%x1f%s", rng]  # %aN/%aE: .mailmap merges identities
+                if self._prefix:  # from the top: git runs in the source folder
+                    args += ["--", f":(top){self._prefix}"]
+                read = self._ingest(db, self._git(*args), incremental)
+                db.execute("INSERT OR REPLACE INTO meta VALUES ('head', ?)", (head,))
+                db.execute("INSERT OR REPLACE INTO meta VALUES ('schema', ?)", (str(_SCHEMA),))
+                db.execute("INSERT OR REPLACE INTO meta VALUES ('prefix', ?)", (self._prefix,))
+                db.commit()
+                return {"commits": db.execute("SELECT count(*) FROM commits").fetchone()[0], "read": read}
+            finally:
+                db.close()
+
+    def _ingest(self, db, out: str, incremental: bool) -> int:
+        """Store `git log --numstat` output, newest commit first. A rename
+        sends the older commits of the old path to the file's current name;
+        on an update, the rows already stored follow the renames too."""
+        before = db.execute("SELECT coalesce(max(id), 0) FROM commits").fetchone()[0]
+        alias: dict = {}
+        read = 0
+        for record in out.split(_SEP_RECORD):
+            if not record.strip():
+                continue
+            header, _, body = record.partition("\n")
+            parts = header.split(_SEP_FIELD)
+            if len(parts) < 5:
+                continue
+            sha, ts, name, email, subject = parts[0], parts[1], parts[2], parts[3], _SEP_FIELD.join(parts[4:])
+            rows = []
+            for line in body.splitlines():
+                cols = line.split("\t")
+                if len(cols) != 3:
+                    continue
+                added = int(cols[0]) if cols[0].isdigit() else 0
+                deleted = int(cols[1]) if cols[1].isdigit() else 0
+                ren = _rename(cols[2])
+                if ren:
+                    old, new = ren
+                    cur = alias.get(new, new)
+                    alias[old] = cur
+                    path = cur
+                else:
+                    path = alias.get(cols[2], cols[2])
+                rows.append((path, added, deleted))
+            who = email.strip().lower() or "name:" + " ".join(name.lower().split())
+            key = hashlib.sha1(who.encode("utf-8")).hexdigest()[:12]
+            cur = db.execute("INSERT OR IGNORE INTO commits (hash, ts, author, author_key, subject, fix, nfiles)"
+                             " VALUES (?, ?, ?, ?, ?, ?, ?)",
+                             (sha, int(ts or 0), name, key, subject, 1 if FIX_MESSAGE.search(subject) else 0, len(rows)))
+            if cur.rowcount:
+                cid = cur.lastrowid
+                db.executemany("INSERT INTO changes VALUES (?, ?, ?, ?)", [(cid, p, a, d) for p, a, d in rows])
+                read += 1
+        if incremental and alias:
+            for old, new in alias.items():
+                db.execute("UPDATE changes SET path = ? WHERE path = ? AND commit_id <= ?", (new, old, before))
+        return read
+
+    # ------------------------------------------------------------------
+    # Questions
+    # ------------------------------------------------------------------
+
+    def _target(self, target: str):
+        """The repository path of a source-relative target, and whether it
+        is a folder ('' or '.' is the whole source)."""
+        t = (target or "").replace("\\", "/").strip("/")
+        if t in ("", "."):
+            return self._prefix.rstrip("/"), True
+        full = os.path.join(self.source, t)
+        return (self._prefix + t), os.path.isdir(full)
+
+    def _where(self, path: str, folder: bool):
+        if not folder:
+            return "ch.path = ?", (path,)
+        if not path:
+            return "1 = 1", ()
+        return "ch.path >= ? AND ch.path < ?", (path + "/", path + "0")
+
+    def _show(self, repo_path: str) -> str:
+        return repo_path[len(self._prefix):] if self._prefix and repo_path.startswith(self._prefix) else repo_path
+
+    def summary(self, target: str = "", days: int = 180, now: float | None = None) -> dict:
+        """What the history says about a file or a folder of the source."""
+        self.update()
+        path, folder = self._target(target)
+        where, args = self._where(path, folder)
+        since = int((now or time.time()) - days * 86400)
+        db = self._connect()
+        try:
+            q = (f"SELECT count(DISTINCT c.id), coalesce(sum(ch.added + ch.deleted), 0), min(c.ts), max(c.ts)"
+                 f" FROM changes ch JOIN commits c ON c.id = ch.commit_id WHERE {where}")
+            total, lines, first, last = db.execute(q, args).fetchone()
+            if not total:
+                return {"target": target or ".", "folder": folder, "commits": 0, "days": days}
+            recent, recent_lines = db.execute(
+                f"SELECT count(DISTINCT c.id), coalesce(sum(ch.added + ch.deleted), 0)"
+                f" FROM changes ch JOIN commits c ON c.id = ch.commit_id WHERE {where} AND c.ts >= ?",
+                args + (since,)).fetchone()
+            owners = [{"author": a, "commits": n, "last": t} for a, n, t in db.execute(
+                f"SELECT max(c.author), count(DISTINCT c.id) n, max(c.ts) FROM changes ch JOIN commits c"
+                f" ON c.id = ch.commit_id WHERE {where} GROUP BY c.author_key ORDER BY n DESC, max(c.author)", args)]
+            covered, bus = 0, 0
+            for o in owners:
+                if covered >= 0.8 * total:
+                    break
+                covered += o["commits"]
+                bus += 1
+            fixes = db.execute(
+                f"SELECT DISTINCT c.hash, c.ts, c.subject FROM changes ch JOIN commits c ON c.id = ch.commit_id"
+                f" WHERE {where} AND c.fix = 1 ORDER BY c.ts DESC", args).fetchall()
+            out = {
+                "target": target or ".", "folder": folder, "days": days,
+                "commits": total, "lines": lines, "first": first, "last": last,
+                "recent_commits": recent, "recent_lines": recent_lines,
+                "owners": owners[:5], "authors": len(owners), "bus_factor": bus,
+                "fix_commits": len(fixes),
+                "fixes": [{"commit": h[:10], "date": t, "subject": s} for h, t, s in fixes[:5]],
+            }
+            if folder:
+                out["hotspots"] = [{"path": self._show(p), "commits": n, "lines": ln} for p, n, ln in db.execute(
+                    f"SELECT ch.path, count(DISTINCT c.id) n, sum(ch.added + ch.deleted) ln FROM changes ch"
+                    f" JOIN commits c ON c.id = ch.commit_id WHERE {where} AND c.ts >= ?"
+                    f" GROUP BY ch.path ORDER BY n DESC, ln DESC, ch.path LIMIT 10", args + (since,))
+                    if os.path.exists(os.path.join(self._top, p))]
+            else:
+                out["co_changes"] = self._co_changes(db, path)
+            return out
+        finally:
+            db.close()
+
+    def _co_changes(self, db, path: str, limit: int = 10) -> list:
+        """The files that change in the same commits as `path`, with how many
+        commits they share and the share of `path`'s commits that is."""
+        own = db.execute("SELECT count(DISTINCT c.id) FROM changes ch JOIN commits c ON c.id = ch.commit_id"
+                         " WHERE ch.path = ? AND c.nfiles <= ?", (path, LARGE_COMMIT)).fetchone()[0]
+        if not own:
+            return []
+        rows = db.execute(
+            "SELECT o.path, count(DISTINCT c.id) n FROM changes ch JOIN commits c ON c.id = ch.commit_id"
+            " JOIN changes o ON o.commit_id = c.id AND o.path != ch.path"
+            " WHERE ch.path = ? AND c.nfiles <= ? GROUP BY o.path HAVING n >= 2 ORDER BY n DESC, o.path",
+            (path, LARGE_COMMIT)).fetchall()
+        out = []
+        for p, n in rows:
+            if self._prefix and not p.startswith(self._prefix):
+                continue
+            if not os.path.exists(os.path.join(self._top, p)):
+                continue  # a file deleted since: nothing to change with it now
+            out.append({"path": self._show(p), "together": n, "share": round(n / own, 2)})
+            if len(out) >= limit:
+                break
+        return out
+
+    def file_stats(self, days: int = 180, now: float | None = None) -> dict:
+        """Per file of the source: commits and lines changed in the window,
+        commits ever, fix commits ever, authors ever, last change. For
+        overlays and rankings over a whole codebase."""
+        self.update()
+        since = int((now or time.time()) - days * 86400)
+        db = self._connect()
+        try:
+            where, args = self._where(self._prefix.rstrip("/"), True)
+            out = {}
+            for p, n, fixes, authors, last, rn, rl in db.execute(
+                    f"SELECT ch.path, count(DISTINCT c.id), count(DISTINCT CASE WHEN c.fix = 1 THEN c.id END),"
+                    f" count(DISTINCT c.author_key), max(c.ts),"
+                    f" count(DISTINCT CASE WHEN c.ts >= ? THEN c.id END),"
+                    f" coalesce(sum(CASE WHEN c.ts >= ? THEN ch.added + ch.deleted END), 0)"
+                    f" FROM changes ch JOIN commits c ON c.id = ch.commit_id WHERE {where} GROUP BY ch.path",
+                    (since, since) + args):
+                out[self._show(p)] = {"commits": n, "fixes": fixes, "authors": authors, "last": last,
+                                      "recent_commits": rn, "recent_lines": rl}
+            return out
+        finally:
+            db.close()

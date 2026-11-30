@@ -95,6 +95,7 @@ TOOL_TO_CLI = {
     "repo_overview": "repo-overview",
     "module_summary": "module-summary",
     "search_diff": "search-diff",
+    "history": "history",
     # An agent files a feedback report when the index couldn't answer it;
     # a human typing at a terminal has no such gap to report. The CLI reads
     # the log instead, with `lynx manager feedback`.
@@ -123,6 +124,7 @@ TOOL_TO_UI = {
     "repo_overview": "playground:repo_overview",
     "graph_query": "playground:graph_query",
     "search_diff": "playground:search_diff",
+    "history": "playground:history",
     "export_graph": "playground:export_graph",
     # Served by a page, not a form: these are things you look at.
     "list_sources": "page:/sources",
@@ -180,7 +182,7 @@ def test_the_whole_tool_surface_is_covered(registered_tools):
     a terminal."""
     reachable = {t for t in registered_tools if TOOL_TO_CLI.get(t) is not None}
     assert reachable == registered_tools - {"feedback", "prompt_hook", "read_guard"}
-    assert len(registered_tools) == 19, (
+    assert len(registered_tools) == 20, (
         f"the tool surface changed ({len(registered_tools)} tools); "
         f"re-check the CLI mapping"
     )

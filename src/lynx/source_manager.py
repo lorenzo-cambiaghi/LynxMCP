@@ -588,6 +588,13 @@ class SourceManager:
             query, base=base, top_k=top_k, **kw,
         )
 
+    def history(self, source: str, target: str = "", days: int = 180) -> dict:
+        """What git says about a file or folder of a codebase source."""
+        return self._require_codebase(source).history(target, days=days)
+
+    def history_stats(self, source: str, days: int = 180) -> dict:
+        return self._require_codebase(source).history_stats(days=days)
+
     # ------------------------------------------------------------------
     # Cross-source operations
     # ------------------------------------------------------------------

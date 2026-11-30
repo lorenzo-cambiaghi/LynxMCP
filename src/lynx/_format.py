@@ -224,6 +224,41 @@ def _build_filter_suffix(file_glob, extensions, path_contains):
 # ----------------------------------------------------------------------
 
 
+def _format_history(source: str, d: dict) -> str:
+    """Render a `history` answer: how much the target changes, who made it,
+    what changes with it, and the commits that fixed bugs in it."""
+    import datetime as _dt
+
+    def day(ts):
+        return _dt.datetime.fromtimestamp(ts, _dt.timezone.utc).strftime("%Y-%m-%d") if ts else "?"
+
+    what = "folder" if d.get("folder") else "file"
+    head = f"history of {what} {d.get('target')!r} in {source!r}"
+    if not d.get("commits"):
+        return f"{head}: no commit touches it."
+    lines = [
+        f"{head}:",
+        f"  {d['commits']} commits, {d['lines']} lines changed, from {day(d['first'])} to {day(d['last'])}; "
+        f"in the last {d['days']} days {d['recent_commits']} commits, {d['recent_lines']} lines.",
+    ]
+    owners = ", ".join(f"{o['author']} {o['commits']}" for o in d.get("owners", []))
+    lines.append(f"  Authors: {d['authors']} ({owners}); bus factor {d['bus_factor']} "
+                 f"(fewest authors behind 80% of the commits).")
+    if d.get("co_changes"):
+        lines.append("  Changes together with (shared commits, share of this file's commits):")
+        for c in d["co_changes"]:
+            lines.append(f"    {c['path']}  {c['together']}  {round(c['share'] * 100)}%")
+    if d.get("hotspots"):
+        lines.append(f"  Most changed in the last {d['days']} days (commits, lines):")
+        for h in d["hotspots"]:
+            lines.append(f"    {h['path']}  {h['commits']}  {h['lines']}")
+    if d.get("fix_commits"):
+        lines.append(f"  Fix commits (by message): {d['fix_commits']}, the latest:")
+        for f in d["fixes"]:
+            lines.append(f"    {f['commit']} {day(f['date'])} {f['subject']}")
+    return "\n".join(lines)
+
+
 def _format_search_diff(source: str, out: dict, root=None) -> str:
     """Render a `search_diff` response: base branch, the modified files, and
     the hits inside them. Lived inline in the MCP tool until `lynx
