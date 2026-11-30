@@ -549,6 +549,32 @@ def test_an_empty_override_of_an_abstract_member_is_nothing_to_do(tmp_path, monk
     assert "Tools.Muted.Hook is an empty override" in titles, titles
 
 
+def test_an_override_that_keeps_the_promise_of_a_base_in_another_project_is_no_finding(tmp_path, monkeypatch):
+    # Seen on a real library: an app's write-only scene format overrides the
+    # library's `virtual Make`, which already throws NotSupported for a
+    # format that only writes, with the same refusal; the base lives in
+    # another project, outside the audited package. Leaving empty what that
+    # base leaves abstract is no finding either. Refusing what the base did,
+    # or answering its refusal with NotImplemented, still is.
+    monkeypatch.setitem(CODE, "src/Scenes/Scenes.csproj", '<Project Sdk="Microsoft.NET.Sdk"></Project>\n')
+    monkeypatch.setitem(CODE, "src/Scenes/SceneFormat.cs", (
+        "namespace Scenes;\npublic abstract class SceneFormat<T> {\n"
+        '  public virtual T Make(string json) => throw new NotSupportedException("only writes");\n'
+        "  public virtual T Copy(T node) => throw new NotSupportedException();\n"
+        "  public abstract void Close(T node);\n"
+        "  public virtual void Load(T node) { System.Console.WriteLine(1); }\n}\n"))
+    monkeypatch.setitem(CODE, "src/Pkg/SceneOut.cs", (
+        "using Scenes;\nnamespace Pkg;\npublic class Node { }\n"
+        "internal sealed class SceneOut : SceneFormat<Node> {\n"
+        '  public override Node Make(string json) => throw new NotSupportedException("written here, not read");\n'
+        "  public override Node Copy(Node node) => throw new NotImplementedException();\n"
+        "  public override void Close(Node node) { }\n"
+        "  public override void Load(Node node) => throw new NotSupportedException();\n}\n"))
+    l = sorted(f.title for f in _audit(tmp_path)[0] if f.principle == "L" and "SceneOut" in f.title)
+    assert l == ["SceneOut.Copy only throws NotImplemented/NotSupported",
+                 "SceneOut.Load only throws NotImplemented/NotSupported"], l
+
+
 DEAD_CODE_FALSE_ALARMS = {
     # `HeldKind<T>.Instance`: a generic type named in a member access
     "src/Pkg/Clips.cs": ("namespace Pkg;\npublic static class Clips {\n"

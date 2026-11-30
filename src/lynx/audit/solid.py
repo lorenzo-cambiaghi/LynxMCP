@@ -323,6 +323,47 @@ def audit(G, root: Path, package: str, top_contract: int = 6, repo: Path | None 
         for t in ts:
             abstract_members[t.name.rsplit(".", 1)[-1]] |= {m.name for m in t.methods if "abstract" in m.modifiers}
 
+    # The members of a type's bases, by name, nearest base first: read from
+    # the base's own file when it lives outside the package, which the
+    # package's facts do not cover (a scene format of one app derives from
+    # the library's, in another project).
+    base_files: dict = {}
+    base_cache: dict = {}
+
+    def base_members(key: tuple) -> dict:
+        if key in base_cache:
+            return base_cache[key]
+        out, seen, level = {}, {key}, [key]
+        for _ in range(10):
+            nxt = []
+            for k in level:
+                for nid in decls.get(k, ()):
+                    for _, b, d in G.out_edges(nid, data=True):
+                        bk = cb.type_key(b) if d.get("relation") == "inherits" and d.get("confidence") != "ambiguous" else None
+                        if bk is not None and bk not in seen:
+                            seen.add(bk)
+                            nxt.append(bk)
+            for bk in nxt:
+                types = by_key.get(bk)
+                if types is None:
+                    types = []
+                    for nid in decls.get(bk, ()):
+                        f = G.nodes[nid].get("file") or ""
+                        if f not in base_files:
+                            try:
+                                base_files[f] = read_file(root / cb.rel(f), cb.rel(f))[2]
+                            except Exception:
+                                base_files[f] = []
+                        types += [t for t in base_files[f] if key_of(t) == bk]
+                for t in types:
+                    for m in t.methods:
+                        out.setdefault(m.name, m)
+            if not nxt:
+                break
+            level = nxt
+        base_cache[key] = out
+        return out
+
     findings = []
     for key, ts in by_key.items():
         first = min(ts, key=lambda t: (t.file, t.line))
@@ -369,6 +410,14 @@ def audit(G, root: Path, package: str, top_contract: int = 6, repo: Path | None 
                 # type that makes the promise breaks no substitution of it.
                 if m.unsupported and "virtual" in m.modifiers and "override" not in m.modifiers:
                     continue
+                # An override that refuses what its base already refuses (the
+                # base's NotSupported default), or that leaves empty what the
+                # base leaves abstract, keeps the base's promise as it was.
+                if "override" in m.modifiers and m.body in ("throws", "empty"):
+                    bm = base_members(key).get(m.name)
+                    if bm is not None and ((m.unsupported and bm.unsupported)
+                                           or (m.body == "empty" and "abstract" in bm.modifiers)):
+                        continue
                 if m.body == "throws" or (m.body == "empty" and "override" in m.modifiers):
                     what = "only throws NotImplemented/NotSupported" if m.body == "throws" else "is an empty override"
                     findings.append(Finding("L", f"{first.name}.{m.name} {what}", f"{t.file}:{m.line}",
