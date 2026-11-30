@@ -1178,6 +1178,9 @@ class LynxServer(FastMCP):
     # Their answers are JSON for a hook, or are about the index's state already.
     _NO_FRESHNESS_NOTE = frozenset({"prompt_hook", "read_guard", "get_rag_status", "list_sources",
                                     "update_source_index", "feedback"})
+    # Tools that read every file of a source or its whole git history: tens
+    # of seconds on a large one, minutes for a first read of a long history.
+    _SCAN_TOOLS = frozenset({"dead_code", "doc_drift", "history", "change_risk", "health"})
 
     def __init__(self, name: str, *, instructions: str | None = None) -> None:
         super().__init__(name, instructions=instructions)
@@ -1196,7 +1199,9 @@ class LynxServer(FastMCP):
         others (a rebuild, feedback, an export), but in a queue of their own:
         a rebuild that takes an hour does not hold up the searches and the
         hooks of every session, which read the index while it is written as
-        they do while the startup catch-up or the watcher writes it."""
+        they do while the startup catch-up or the watcher writes it. The
+        tools that read a whole source or its history have a third queue,
+        for the same reason."""
         self._offload = True
 
     def tool(self, *args, **kwargs):
@@ -1204,7 +1209,8 @@ class LynxServer(FastMCP):
         if not self._offload:
             return register
         annotations = kwargs.get("annotations")
-        queue = "read" if getattr(annotations, "readOnlyHint", False) else "write"
+        queue = ("scan" if kwargs.get("name") in self._SCAN_TOOLS
+                 else "read" if getattr(annotations, "readOnlyHint", False) else "write")
 
         def decorator(fn):
             import functools

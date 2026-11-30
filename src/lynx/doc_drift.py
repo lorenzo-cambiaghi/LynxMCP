@@ -132,7 +132,10 @@ def doc_drift_of(source_config: dict, *, target: str = "", limit: int = 200,
     code = list_candidate_files(path, [e for e in (source_config.get("supported_extensions") or ())
                                       if e.lower() not in DOC_EXTENSIONS], ign, globs)
     known = [os.path.relpath(f, path) for f in docs + code]
-    out = check(path, docs, word_counts(code), target=target, limit=limit, known_files=known,
+    # The words of the code are only for the names a doc may have wrong
+    # (`include_possible`): reading every code file costs seconds.
+    words = word_counts(code) if include_possible else Counter()
+    out = check(path, docs, words, target=target, limit=limit, known_files=known,
                 include_possible=include_possible)
     out["docs_read"] = len(docs)
     return out

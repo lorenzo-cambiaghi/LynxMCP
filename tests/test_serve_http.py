@@ -118,3 +118,41 @@ def test_over_http_requests_from_another_host_or_origin_are_refused():
     security = LynxServer("t").settings.transport_security
     assert security is not None and security.enable_dns_rebinding_protection
     assert set(security.allowed_hosts) == {"127.0.0.1:*", "localhost:*", "[::1]:*"}
+
+
+def test_over_http_a_scan_of_the_whole_source_does_not_hold_up_the_searches():
+    from mcp.types import ToolAnnotations
+    from lynx.server import LynxServer
+    mcp = LynxServer("t")
+    mcp.offload_sync_tools()
+    read_only = ToolAnnotations(readOnlyHint=True)
+    scanning, done = threading.Event(), threading.Event()
+
+    @mcp.tool(name="dead_code", description="d", annotations=read_only)
+    def dead_code() -> str:
+        scanning.set()
+        done.wait(5)                        # 22 s on a library of 8,000 files
+        return "scanned"
+
+    @mcp.tool(name="search", description="d", annotations=read_only)
+    def search(q: str) -> str:
+        return "found " + q
+
+    async def main():
+        out = {}
+
+        async def call(name, args, key):
+            out[key] = str(await mcp.call_tool(name, args))
+
+        async with anyio.create_task_group() as tg:
+            tg.start_soon(call, "dead_code", {}, "scan")
+            await anyio.to_thread.run_sync(scanning.wait, 5)
+            with anyio.fail_after(5):
+                await call("search", {"q": "x"}, "search")
+            searched_while_scanning = not done.is_set()
+            done.set()
+        return out, searched_while_scanning
+
+    out, searched_while_scanning = anyio.run(main)
+    assert searched_while_scanning, "the search waited for the scan"
+    assert "found x" in out["search"] and "scanned" in out["scan"]

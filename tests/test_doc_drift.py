@@ -34,7 +34,13 @@ def _source(tmp_path):
     return {"path": str(root), "supported_extensions": [".py", ".md"]}
 
 
-def test_a_missing_link_is_certain_and_a_missing_path_likely(tmp_path):
+def test_a_missing_link_is_certain_and_a_missing_path_likely(tmp_path, monkeypatch):
+    import lynx.dead_code
+
+    def no_read(files):
+        raise AssertionError("the code was read for names nobody asked for")
+
+    monkeypatch.setattr(lynx.dead_code, "word_counts", no_read)
     out = doc_drift_of(_source(tmp_path))
     got = [(f["doc"], f["line"], f["ref"], f["level"]) for f in out["findings"]]
     assert got == [("docs/guide.md", 3, "../src/old.py", "certain"),
