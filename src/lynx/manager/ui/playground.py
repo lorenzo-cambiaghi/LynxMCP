@@ -26,6 +26,7 @@ from ..._format import (
     _format_change_risk,
     _format_dead_code,
     _format_describe_symbol,
+    _format_doc_drift,
     _format_health,
     _format_history,
     _format_impact,
@@ -462,6 +463,14 @@ def _register_playground_routes(app) -> None:
         if err: return err
         return _tool_text(
             lambda: _format_dead_code(source, mgr.dead_code(source, target, include_low=bool(include_low))),
+        )
+
+    @app.post("/api/playground/doc_drift")
+    def pg_doc_drift(source: str = Form(...), target: str = Form(""), include_possible: str = Form("")):
+        mgr, err = _mgr_or_err()
+        if err: return err
+        return _tool_text(
+            lambda: _format_doc_drift(source, mgr.doc_drift(source, target, include_possible=bool(include_possible))),
         )
 
     @app.post("/api/playground/repo_overview")

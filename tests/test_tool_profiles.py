@@ -85,7 +85,7 @@ def test_profiles_nest_and_full_is_everything():
     core, standard, full = (set(tp.PROFILES[p]) for p in ("core", "standard", "full"))
     assert core < standard < full
     assert full == set(tp.ALL_TOOLS)
-    assert (len(core), len(standard), len(full)) == (7, 14, 23)
+    assert (len(core), len(standard), len(full)) == (7, 14, 24)
     # The answer to "is this a duplicate?" belongs where agents can reach it.
     assert "find_similar" in standard
     assert tp.DEFAULT_PROFILE == "standard"
@@ -142,17 +142,17 @@ def test_unknown_registered_names_are_never_hidden():
 def test_apply_tool_profile_prunes_the_registered_tools():
     mgr = _Manager({"demo": _Backend()})
     mcp = _register_all(mgr)
-    assert len(mcp._tool_manager._tools) == 23
+    assert len(mcp._tool_manager._tools) == 24
     kept, dropped = apply_tool_profile(mcp, "core")
     assert set(mcp._tool_manager._tools) == set(kept) == set(tp.CORE_TOOLS)
-    assert len(dropped) == 16
+    assert len(dropped) == 17
 
 
 def test_instructions_and_guide_name_only_the_tools_the_client_has():
     mgr = _Manager({"demo": _Backend()})
     core = list(tp.CORE_TOOLS)
     text = _build_instructions(mgr, core, "core")
-    assert "Tool profile 'core' (7 of 23 tools" in text
+    assert "Tool profile 'core' (7 of 24 tools" in text
     # A tool the client cannot call is not named at all.
     assert "deep_search" not in text and "find_definition" not in text
     assert "find_usages" in text and "describe_symbol" in text
@@ -247,7 +247,9 @@ def test_config_tools_block(tmp_path):
 # the check of that ranking against its fix commits (18,170 measured).
 # 2026-11-30, last: dead_code in full only, what no edge reaches and no file
 # names (18,937 measured).
-_WIRE_BUDGET = {"core": 6_100, "standard": 11_900, "full": 18_950}
+# 2026-11-30, and doc_drift in full: docs naming what the code no longer has
+# (19,652 measured).
+_WIRE_BUDGET = {"core": 6_100, "standard": 11_900, "full": 19_700}
 _MAX_DESCRIPTION = 450
 
 

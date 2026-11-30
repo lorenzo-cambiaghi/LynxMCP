@@ -440,6 +440,26 @@
     </div>
     <div id="dead-results" class="mt-2"></div>
   </form>
+
+  <form hx-post="/api/playground/doc_drift"
+        hx-include="#pg-source"
+        hx-target="#drift-results"
+        class="mt-3 p-4 bg-white border border-slate-200 rounded space-y-2">
+    <div class="font-semibold text-slate-800 text-sm">doc_drift</div>
+    <div class="text-xs text-slate-500">Docs that name what the code no longer has: links to missing files, paths that match no file.</div>
+    <div class="flex gap-3 items-end">
+      <div class="flex-1">
+        <label class="block text-xs text-slate-600 mb-1">Folder (empty: the whole source)</label>
+        <input name="target" placeholder="e.g. docs"
+               class="w-full px-3 py-2 border border-slate-300 rounded text-sm font-mono">
+      </div>
+      <label class="text-xs text-slate-600 flex items-center gap-1.5 pb-2">
+        <input type="checkbox" name="include_possible" value="1"> code names too
+      </label>
+      <button type="submit" class="px-3 py-1.5 bg-orange-600 text-white rounded text-sm hover:bg-orange-700">Run</button>
+    </div>
+    <div id="drift-results" class="mt-2"></div>
+  </form>
 </section>
 
 <!-- ===== Diff tab ===== -->

@@ -241,6 +241,18 @@ def _add_query_parsers(sub) -> None:
                          help="Also list what a framework or a naming convention may call (low).")
     sp_dead.add_argument("--limit", type=int, default=100, help="How many symbols to list (default 100).")
 
+    sp_drift = sub.add_parser(
+        "doc-drift",
+        help="Docs that name what the code no longer has: missing link targets, "
+             "paths that match no file, code names no code file writes.",
+    )
+    sp_drift.add_argument("target", nargs="?", default="", metavar="PATH",
+                          help="Folder of docs to check; omit for the whole source.")
+    _common(sp_drift, source_help="Codebase source.")
+    sp_drift.add_argument("--all", action="store_true",
+                          help="Also list code names no code file writes (possible).")
+    sp_drift.add_argument("--limit", type=int, default=200, help="How many references to list (default 200).")
+
 
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(

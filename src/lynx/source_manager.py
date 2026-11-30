@@ -595,6 +595,10 @@ class SourceManager:
     def history_stats(self, source: str, days: int = 180) -> dict:
         return self._require_codebase(source).history_stats(days=days)
 
+    def doc_drift(self, source: str, target: str = "", include_possible: bool = False, limit: int = 200) -> dict:
+        """The docs of a codebase source that name what its code no longer has."""
+        return self._require_codebase(source).doc_drift(target, include_possible=include_possible, limit=limit)
+
     def dead_code(self, source: str, target: str = "", include_low: bool = False, limit: int = 100) -> dict:
         """The code nothing reaches in a codebase source."""
         return self._require_codebase(source).dead_code(target, include_low=include_low, limit=limit)

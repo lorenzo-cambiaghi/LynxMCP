@@ -117,6 +117,11 @@ TOOL_DESCRIPTIONS = {
         "your change that uses them, files that usually change with yours and are "
         "missing, and the tests that reach your change."
     ),
+    "doc_drift": (
+        "Docs that name what the code no longer has: links to missing files "
+        "(certain), paths that match no file (likely), code names no code file "
+        "writes (possible, with include_possible)."
+    ),
     "dead_code": (
         "Functions, methods and types nothing reaches: no call, type use or base in "
         "the graph, and the name written nowhere else in the source, docs and config "
@@ -228,6 +233,9 @@ PARAM_DESCRIPTIONS = {
     "history.days": "Window for recent churn, in days.",
 
     "change_risk.base": "Branch the change left (whole branch); empty: uncommitted changes.",
+
+    "doc_drift.target": "Folder of docs to check; empty for the whole source.",
+    "doc_drift.include_possible": "Also list code names no code file writes.",
 
     "dead_code.target": "Folder to search; empty for the whole source.",
     "dead_code.include_low": "Also list what a framework or a convention may call.",

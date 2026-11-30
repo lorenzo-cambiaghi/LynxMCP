@@ -259,6 +259,24 @@ def _format_history(source: str, d: dict) -> str:
     return "\n".join(lines)
 
 
+def _format_doc_drift(source: str, d: dict) -> str:
+    """Render a `doc_drift` answer: the references in the docs to files or
+    symbols the code no longer has, most certain first."""
+    head = f"doc drift in {d.get('target')!r} of {source!r}"
+    found = d.get("findings") or []
+    if not found:
+        return f"{head}: every checked reference in its {d.get('docs_read', '?')} docs points at something that exists."
+    tally = ", ".join(f"{n} {k}" for k, n in (d.get("counts") or {}).items())
+    lines = [f"{head}: {d.get('total')} references ({tally}) in {d.get('docs_read', '?')} docs.",
+             "  certain: a link to a missing file; likely: a path that matches no file; "
+             "possible (with --all): a code name no code file writes."]
+    for f in found:
+        lines.append(f"  {f['level']:<8} {f['doc']}:{f['line']}  {f['ref']}  ({f['why']})")
+    if len(found) < d.get("total", 0):
+        lines.append(f"  and {d['total'] - len(found)} more")
+    return "\n".join(lines)
+
+
 def _format_dead_code(source: str, d: dict) -> str:
     """Render a `dead_code` answer: the symbols and files nothing reaches,
     by tier, and what that means."""

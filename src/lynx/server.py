@@ -184,6 +184,7 @@ from ._format import (
     _format_change_risk,
     _format_health,
     _format_dead_code,
+    _format_doc_drift,
 )
 
 
@@ -1010,6 +1011,23 @@ def _register_combined_tools(mcp, manager, *, has_graph: bool = False):
                 return f"Wrote self-contained graph view to {out_path} — open it in a browser."
             except Exception as e:
                 return f"Error: {e}"
+
+    # doc_drift reads the source's files alone.
+    if any(_is_codebase(b) for b in manager.backends.values()):
+        _desc_drift = _tool_desc("doc_drift")
+
+        @mcp.tool(name="doc_drift", description=_desc_drift, annotations=_ANN_READ)
+        def _doc_drift(
+            target: Annotated[str, Field(description=_param("doc_drift.target"))] = "",
+            source: _SourceArg = None,
+            include_possible: Annotated[bool, Field(description=_param("doc_drift.include_possible"))] = False,
+        ) -> str:
+            try:
+                src = _resolve_source(manager, source, predicate=_is_codebase, kind="codebase source")
+                out = manager.doc_drift(src, target, include_possible=bool(include_possible))
+            except Exception as e:
+                return f"Error: {e}"
+            return _format_doc_drift(src, out)
 
     # dead_code reads the graph and the source's files; no git.
     def _has_graph(backend):

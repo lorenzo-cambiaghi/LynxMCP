@@ -1390,6 +1390,13 @@ class CodebaseBackend(SourceBackend):
         return dead_code_of(self.graph.graph, self.source_config, target=target,
                             include_low=include_low, limit=limit)
 
+    def doc_drift(self, target: str = "", include_possible: bool = False, limit: int = 200) -> dict:
+        """The docs that name files or symbols the code no longer has
+        (lynx/doc_drift.py)."""
+        self._before_read()
+        from ..doc_drift import doc_drift_of
+        return doc_drift_of(self.source_config, target=target, limit=limit, include_possible=include_possible)
+
     def history_index(self, days: int = 180) -> dict:
         """Commits per file and their authors, for the map's overlays."""
         self._before_read()

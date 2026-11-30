@@ -38,6 +38,7 @@ from ._format import (
     _format_repo_overview,
     _format_change_risk,
     _format_dead_code,
+    _format_doc_drift,
     _format_health,
     _format_history,
     _format_search_diff,
@@ -423,6 +424,11 @@ class _GitOnly:
         return assess(b.source_config["path"], self._graph(source),
                       GitHistory(b.source_config["path"], store_for(b.storage_dir)), base)
 
+    def doc_drift(self, source, target="", include_possible=False, limit=200):
+        from .doc_drift import doc_drift_of
+        return doc_drift_of(self.backends[source].source_config, target=target, limit=limit,
+                            include_possible=include_possible)
+
     def dead_code(self, source, target="", include_low=False, limit=100):
         from .dead_code import dead_code_of
         G = self._graph(source)
@@ -508,6 +514,27 @@ def _cmd_dead_code(args, build_manager, muted) -> int:
     return _deliver(ctx, "dead_code", _format_dead_code(source, data), data)
 
 
+def _cmd_doc_drift(args, build_manager, muted) -> int:
+    from .cli import _emit_json, _load_config_or_exit
+
+    as_json = bool(getattr(args, "as_json", False))
+    with muted(as_json):
+        manager = _GitOnly(_load_config_or_exit(getattr(args, "config", None)))
+    source, err = resolve_backend(manager, getattr(args, "source", None), _is_codebase, "codebase source")
+    if err:
+        if as_json:
+            _emit_json({"ok": False, "operation": "doc_drift", "source": None, "error": err})
+        else:
+            print(f"error: {err}", file=sys.stderr)
+        return 2
+    ctx = _Ctx(manager, source, as_json)
+    try:
+        data = manager.doc_drift(source, args.target, include_possible=args.all, limit=args.limit)
+    except Exception as e:
+        return _failed(ctx, "doc_drift", e)
+    return _deliver(ctx, "doc_drift", _format_doc_drift(source, data), data)
+
+
 def _cmd_health(args, build_manager, muted) -> int:
     from .cli import _emit_json, _load_config_or_exit
 
@@ -546,6 +573,7 @@ _DISPATCH = {
     "change-risk": _cmd_change_risk,
     "health": _cmd_health,
     "dead-code": _cmd_dead_code,
+    "doc-drift": _cmd_doc_drift,
 }
 
 # The commands this module serves, for `cli.py` to route on without
