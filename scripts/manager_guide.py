@@ -308,7 +308,7 @@ SCENES = [
           "hotspots, files both complex and often changed.",
           "/architecture?path=src/lynx/graph", act=map_hotspots, viewport=(1920, 1080), in_tour=True,
           callouts=[("#arch-lines", "which links to draw", "above"),
-                    ("#arch-color", "colour by git or by the tests", "above"),
+                    ("#arch-color", "colour by git or by the tests", "below"),
                     ("#arch-ovlegend", "what the colours mean", "left")]),
     Scene("11-architecture-part", "expert", "A part of the map",
           "A click on a part lists what it depends on and what uses it, with how many "
@@ -559,8 +559,21 @@ def place_callouts(page, callouts):
 TOUR_TOP: dict = {}
 
 
+# A picture of the whole page shows each answer whole: the result boxes
+# scroll on screen, and the end of a long answer (health's check) was cut.
+UNCLIP_JS = """
+() => document.querySelectorAll('[id$="-results"], [id$="-results"] *').forEach(e => {
+  const cs = getComputedStyle(e);
+  if (cs.maxHeight !== 'none') e.style.maxHeight = 'none';
+  if (cs.overflowY !== 'visible') e.style.overflowY = 'visible';
+})
+"""
+
+
 def shoot(page, run, scene):
     page.wait_for_load_state("networkidle")
+    if scene.full_page:
+        page.evaluate(UNCLIP_JS)
     page.evaluate(SCRUB_JS, run.replacements())
     leak = page.evaluate(LEAK_JS, run.forbidden())
     if leak:

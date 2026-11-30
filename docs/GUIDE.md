@@ -417,7 +417,7 @@ lynx source add myproject --type codebase --path /path/to/repo --build
 
 ### `lynx manager doctor`: full diagnostic
 
-<img src="img/manager/10-doctor.png" alt="Doctor in LynxManager" width="800">
+<img src="img/manager/15-doctor.png" alt="Doctor in LynxManager" width="800">
 
 ```bash
 lynx manager doctor
@@ -591,8 +591,8 @@ index, and only the one that owns it does the indexing (see
   `impact`, `module_summary` and `repo_overview`; all ten `graph_query`
   operations behind one operation selector; `export_graph`, which writes a
   shareable view and links straight to it; and, in the Git tab,
-  `search_diff`, `history` and `change_risk`. Faster than spinning up a
-  client to validate that a query works.
+  `search_diff`, `history`, `change_risk` and `health`. Faster than
+  spinning up a client to validate that a query works.
 
   The composed tools and the graph operations show their output verbatim,
   in the same text your AI client receives. The point of a playground is to

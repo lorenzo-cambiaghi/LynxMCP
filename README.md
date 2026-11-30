@@ -138,7 +138,7 @@ Indexing can also step aside for something that wants the machine alone. Set `LY
 <p align="center">
   <img src="https://raw.githubusercontent.com/lorenzo-cambiaghi/LynxMCP/main/docs/img/manager/10-architecture.png" alt="The Architecture page of LynxManager: folders laid out by the direction of their dependencies and coloured by hotspot" width="820">
   <br>
-  <sub>The Architecture page of LynxManager draws the code graph folder by folder, each part to the left of what it uses, with a red line where a link closes a cycle. A click shows the code behind a line; colours come from git (changes, fix commits, bus factor, hotspots) or from the tests (functions none reaches). <a href="docs/GUIDE.md#architecture">How to read it</a>.</sub>
+  <sub>The Architecture page of LynxManager draws the code graph folder by folder, each part to the left of what it uses, with a red line where a link closes a cycle. A click shows the code behind a line; colours come from git (changes, fix commits, bus factor, hotspots) or from the tests (functions none reaches). <a href="docs/MANAGER.md#the-architecture-map">How to read it</a>.</sub>
 </p>
 
 <p align="center">
