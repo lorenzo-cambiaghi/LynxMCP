@@ -4,6 +4,19 @@
 
 ### Added
 
+A `change_risk` tool, `lynx change-risk` and a playground panel say what
+a change touches and may break before it is committed or merged: the
+symbols its lines fall in, the code outside the change that calls them,
+names their types or inherits from them, the files that usually change
+with a changed file and are left out (at least 3 shared commits and 30%
+of its commits), the tests that reach a changed symbol within four calls,
+the fix commits of the changed files, and where the change's size falls
+among the last 200 commits. Without a base it reads the staged, unstaged
+and untracked changes; with `--base main` the whole branch since it left
+main. Each part is a fact with its source, with no overall score. It
+needs `git_integration`; without the graph it still lists the files, the
+partners left out, the bug history and the size.
+
 A `history` tool, `lynx history PATH` and a panel in the playground say what
 git knows about a file or a folder before it is changed: commits and lines
 changed, all time and in a window of days; its authors and the bus factor
