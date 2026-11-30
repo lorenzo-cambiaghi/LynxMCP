@@ -181,7 +181,10 @@ def map_client(tmp_path):
         (code / rel).write_text(text, encoding="utf-8")
     layer = GraphLayer(storage_dir=tmp_path / "graph", codebase_path=code, supported_extensions=[".py"])
     layer.rebuild(force=True)
-    backend = SimpleNamespace(graph=layer, source_config={"path": str(code)})
+    from lynx.history import GitHistory
+    history = GitHistory(code, tmp_path / "history" / "history.sqlite")
+    backend = SimpleNamespace(graph=layer, source_config={"path": str(code)},
+                              history_index=lambda days=180: history.commit_index(days=days))
     mgr = SimpleNamespace(backends={"code": backend, "docs": SimpleNamespace(graph=None)},
                           get=lambda name: {"code": backend}[name],
                           list_sources=lambda: [], config=SimpleNamespace(storage_path=str(tmp_path)))
@@ -225,3 +228,56 @@ def test_the_roll_up_is_kept_until_the_graph_changes(map_client, tmp_path):
     view = client.get("/api/architecture/view", params={"path": "util"}).json()
     assert app.state.architecture["code"][1] is not first
     assert "util/more.py" in {n["id"] for n in view["nodes"]}
+
+
+# ----------------------------------------------------------------------
+# Colours from the history, clusters, hubs
+# ----------------------------------------------------------------------
+
+
+def test_a_folder_counts_a_commit_once_however_many_of_its_files_it_touched(tmp_path):
+    roll = arch.Rollup(_graph(tmp_path, LAYERS, LAYER_REFS), tmp_path)
+    index = {"since": 1000, "days": 180, "lines": {"core/engine.py": 7, "core/more.py": 3},
+             "files": {"core/engine.py": {1, 2, 3}, "core/more.py": {2, 3, 4}, "app/main.py": {5}},
+             "commits": {1: (500, "ann", 0), 2: (1500, "ann", 1), 3: (1600, "bob", 0), 4: (1700, "ann", 1),
+                         5: (1800, "bob", 0)}}
+    nodes = roll.overlay("", index)["nodes"]
+    # Ann made 3 of the 4 commits, 75%: two authors are behind 80% of them.
+    assert nodes["core"] == {"commits": 4, "recent": 3, "fixes": 2, "authors": 2, "bus": 2, "last": 1700, "lines": 10}
+    assert nodes["app"]["commits"] == 1 and nodes["util"]["commits"] == 0
+
+
+def test_parts_the_same_commits_change_are_paired_and_a_sweep_pairs_nothing(tmp_path):
+    roll = arch.Rollup(_graph(tmp_path, LAYERS, []), tmp_path)
+    index = {"since": 0, "days": 180, "lines": {},
+             "files": {"core/engine.py": {1, 2, 3, 9}, "app/main.py": {1, 2, 3}, "util/text.py": {1, 2, 9}},
+             "commits": {1: (10, "ann", 0, 2), 2: (20, "ann", 0, 3), 3: (30, "ann", 0, 2), 9: (40, "ann", 0, 50)}}
+    together = roll.overlay("", index)["together"]
+    assert together == [{"a": "app", "b": "core", "n": 3, "share": 1.0}], together
+
+
+def test_two_knots_of_links_are_two_clusters_and_the_one_many_lean_on_is_a_hub(tmp_path):
+    names = ["a1", "a2", "a3", "b1", "b2", "b3", "base"]
+    symbols = {f"{n}/m.py": ["f", "g"] for n in names}
+    refs = [(f"{x}/m.py:f", f"{y}/m.py:g", "calls") for grp in (("a1", "a2", "a3"), ("b1", "b2", "b3"))
+            for x in grp for y in grp if x != y]
+    refs += [(f"{x}/m.py:f", "base/m.py:g", "calls") for x in ("a1", "a2", "b1")]
+    view = arch.Rollup(_graph(tmp_path, symbols, refs), tmp_path).view("")
+    by = {n["id"]: n for n in view["nodes"]}
+    a, b = {by[x].get("cluster") for x in ("a1", "a2", "a3")}, {by[x].get("cluster") for x in ("b1", "b2", "b3")}
+    assert len(a) == 1 and len(b) == 1 and a != b and None not in a | b, by
+    assert by["base"].get("hub") and by["base"]["used_by"] == 3
+    assert not by["a1"].get("hub")
+
+
+def test_the_colours_come_from_git_or_say_why_not(map_client, tmp_path):
+    client, _, layer = map_client
+    off = client.get("/api/architecture/overlay").json()
+    assert off["available"] is False and "git" in off["reason"].lower(), off
+    code = tmp_path / "code"
+    env = {**os.environ, "GIT_AUTHOR_NAME": "Ann", "GIT_AUTHOR_EMAIL": "ann@example.com",
+           "GIT_COMMITTER_NAME": "Ann", "GIT_COMMITTER_EMAIL": "ann@example.com"}
+    for args in (["init", "-q", "-b", "main"], ["add", "-A"], ["commit", "-q", "-m", "fix: start"]):
+        subprocess.run(["git", "-c", "commit.gpgsign=false", *args], cwd=code, check=True, capture_output=True, env=env)
+    on = client.get("/api/architecture/overlay").json()
+    assert on["available"] is True and on["nodes"]["core"]["commits"] == 1 and on["nodes"]["core"]["fixes"] == 1, on

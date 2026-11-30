@@ -36,6 +36,12 @@ from collections import defaultdict
 RELATIONS = ("calls", "uses_type", "inherits", "imports")
 _REL_KEY = {"calls": 0, "uses_type": 1, "inherits": 2, "imports": 3, "imports_from": 3}
 
+# Two parts changed by at least this many commits of a normal size are drawn
+# as changing together; a commit touching more files than LARGE_COMMIT ties
+# nothing (the same rule as the history's co-change).
+TOGETHER_MIN = 3
+LARGE_COMMIT = 40
+
 # More children than this and a folder groups them by name, if it can.
 MAX_CHILDREN = 24
 # A dotted prefix shared by this share of a folder's children is left out of
@@ -270,10 +276,19 @@ class Rollup:
                 out_w[b] += sum(w)
             elif b in members and a not in members:
                 in_w[a] += sum(w)
+        # A hub: a part that many others here lean on.
+        users = defaultdict(set)
+        for (a, b) in weights:
+            users[b].add(a)
+        hub_at = max(3, math.ceil(0.25 * len(members)))
+        clusters = _clusters(sorted(members), {k: sum(v) for k, v in weights.items()
+                                              if k[0] in members and k[1] in members})
         nodes = []
         for m in sorted(members):
             t = self.tree[m]
-            nodes.append(self._node(t, col=layout["col"][m], row=layout["row"][m], cycle=layout["cycle"].get(m)))
+            nodes.append(self._node(t, col=layout["col"][m], row=layout["row"][m], cycle=layout["cycle"].get(m),
+                                    used_by=len(users[m]), hub=len(users[m]) >= hub_at or None,
+                                    cluster=clusters.get(m)))
         last = max(layout["col"].values(), default=0)
         sides = {"in": [c for c in context if not out_w[c]], "out": [c for c in context if out_w[c]]}
         for side, items in sides.items():
@@ -293,6 +308,66 @@ class Rollup:
         return {"id": tid, "label": self.tree[tid]["label"], "name": self.tree[tid]["name"],
                 "crumbs": crumbs, "nodes": nodes, "edges": edges, "cycles": layout["cycles"],
                 "relations": list(RELATIONS), "guessed": self.guessed}
+
+    def overlay(self, view_id: str, index: dict) -> dict:
+        """The git history of each part of a view (members and context),
+        from GitHistory.commit_index: commits ever and in the window, fix
+        commits, authors, the bus factor (fewest authors behind 80% of the
+        commits), the last change and the lines changed in the window. A
+        commit that touched two files of a part counts once for it.
+
+        `together` lists the pairs of parts that the same commits changed,
+        whether or not their code is linked: where history ties what the
+        code does not."""
+        view = self.view(view_id)
+        files_of = index["files"]
+        commits = index["commits"]
+        since = index["since"]
+        out = {}
+        parts_of: dict = defaultdict(set)
+        for n in view["nodes"]:
+            ids: set = set()
+            lines = 0
+            for f in self.files_under(n["id"]):
+                ids |= files_of.get(f, set())
+                lines += index["lines"].get(f, 0)
+            for cid in ids:
+                parts_of[cid].add(n["id"])
+            if not ids:
+                out[n["id"]] = {"commits": 0, "recent": 0, "fixes": 0, "authors": 0, "bus": 0, "last": None,
+                                "lines": 0}
+                continue
+            by_author = defaultdict(int)
+            recent = fixes = 0
+            last = 0
+            for cid in ids:
+                ts, author, fix = commits[cid][:3]
+                by_author[author] += 1
+                recent += ts >= since
+                fixes += bool(fix)
+                last = max(last, ts)
+            covered = bus = 0
+            for k in sorted(by_author.values(), reverse=True):
+                if covered >= 0.8 * len(ids):
+                    break
+                covered += k
+                bus += 1
+            out[n["id"]] = {"commits": len(ids), "recent": recent, "fixes": fixes, "authors": len(by_author),
+                            "bus": bus, "last": last, "lines": lines}
+        pairs: dict = defaultdict(int)
+        for cid, parts in parts_of.items():
+            if len(parts) < 2 or (len(commits[cid]) > 3 and commits[cid][3] > LARGE_COMMIT):
+                continue
+            ps = sorted(parts)
+            for i, a in enumerate(ps):
+                for b in ps[i + 1:]:
+                    pairs[(a, b)] += 1
+        # `share`: of the commits of the less changed of the two, how many
+        # changed the other too. Two big parts share commits by chance.
+        together = [{"a": a, "b": b, "n": n,
+                     "share": round(n / max(1, min(out[a]["commits"], out[b]["commits"])), 2)}
+                    for (a, b), n in sorted(pairs.items()) if n >= TOGETHER_MIN]
+        return {"id": view["id"], "days": index["days"], "nodes": out, "together": together}
 
     def _node(self, t: dict, **extra) -> dict:
         d = {"id": t["id"], "label": t["label"], "name": t["name"], "kind": t["kind"],
@@ -415,6 +490,24 @@ def _layout(nodes: list, w: dict, labels: dict) -> dict:
     skel = set(nx.transitive_reduction(dag).edges()) if dag.number_of_edges() else set()
     row = _order_rows(nodes, col, w, labels)
     return {"col": col, "row": row, "cycle": cycle_of, "cycles": cycles, "back": back, "skel": skel}
+
+
+def _clusters(nodes: list, w: dict) -> dict:
+    """Groups of parts that are more linked to each other than to the rest
+    (Louvain modularity on the undirected weights, seeded so the same graph
+    gives the same groups). Numbered by size, largest first; a part alone is
+    no group. Where folders do not divide the code, these do."""
+    if len(nodes) < 6 or not w:
+        return {}
+    import networkx as nx
+    U = nx.Graph()
+    U.add_nodes_from(nodes)
+    for (a, b), n in sorted(w.items()):
+        prev = U.get_edge_data(a, b, {}).get("weight", 0)
+        U.add_edge(a, b, weight=prev + math.log1p(n))
+    groups = nx.community.louvain_communities(U, weight="weight", seed=0)
+    groups = sorted((sorted(g) for g in groups if len(g) > 1), key=lambda g: (-len(g), g))
+    return {n: i for i, g in enumerate(groups) for n in g}
 
 
 def _cut_order(comp: list, w: dict) -> list:

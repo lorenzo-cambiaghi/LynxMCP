@@ -3,7 +3,7 @@
 {% block main_class %}flex-1 min-w-0 px-6 py-5 flex flex-col h-screen{% endblock %}
 
 {% block content %}
-<style>
+<style id="arch-style">
   #arch-svg { cursor: grab; touch-action: none; }
   #arch-svg.panning { cursor: grabbing; }
   .node { cursor: pointer; }
@@ -31,6 +31,12 @@
   .edge.lit { stroke: #64748b; opacity: .75; }
   .elab { font: 600 11px ui-sans-serif, system-ui, sans-serif; fill: #475569; }
   .elab.back { fill: #dc2626; }
+  .tog { fill: none; stroke: #6a4ce2; stroke-dasharray: 6 4; opacity: .7; }
+  .tog.nocode { opacity: .95; }
+  .focus .tog:not(.lit) { opacity: .08; }
+  .node .bar { display: none; }
+  .node .ov { font: 600 10.5px ui-sans-serif, system-ui, sans-serif; fill: #334155; }
+  #arch-ovlegend .sw { display: inline-block; width: 18px; height: 8px; border-radius: 2px; margin-right: 4px; vertical-align: middle; }
   .edge.back.lit { stroke: #dc2626; }
   .edge.sel { stroke: #f97316; opacity: 1; }
   .colcap { font: 600 10.5px ui-sans-serif, system-ui, sans-serif; fill: #94a3b8; letter-spacing: .04em; text-transform: uppercase; }
@@ -92,7 +98,22 @@
       <button type="button" data-lines="red" class="seg px-2.5 py-1" title="Only the links that close a cycle, and those of the part under the pointer">Cycles</button>
       <button type="button" data-lines="main" class="seg px-2.5 py-1 border-l border-slate-200" title="The links no longer path already implies, and the red ones">Main</button>
       <button type="button" data-lines="all" class="seg px-2.5 py-1 border-l border-slate-200" title="Every link">All</button>
+      <button type="button" data-lines="together" class="seg px-2.5 py-1 border-l border-slate-200"
+              title="Parts changed by the same commits, whether or not their code is linked (from git)">Changed together</button>
     </div>
+    <span class="w-px h-5 bg-slate-200 mx-1"></span>
+    <label class="text-xs text-slate-400" for="arch-color">Color by</label>
+    <select id="arch-color" class="text-xs border border-slate-200 rounded-lg px-1.5 py-1 bg-white text-slate-700"
+            title="What the bar on top of each part shows">
+      <option value="none">nothing</option>
+      <option value="changes">changes, last 180 days</option>
+      <option value="fixes">fix commits</option>
+      <option value="bus">bus factor</option>
+      <option value="cluster">clusters of links</option>
+    </select>
+    <button type="button" id="arch-export" class="border border-slate-200 rounded-lg p-1.5 text-slate-600 hover:bg-slate-50" title="Download this view as an SVG file">
+      <svg viewBox="0 0 24 24" class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11"/><path d="M7 10l5 5 5-5"/><path d="M5 20h14"/></svg>
+    </button>
     <button type="button" id="arch-fit" class="border border-slate-200 rounded-lg p-1.5 text-slate-600 hover:bg-slate-50" title="Fit the map to the window">
       <svg viewBox="0 0 24 24" class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg>
     </button>
@@ -103,6 +124,7 @@
   <div id="arch-canvas" class="relative flex-1 min-w-0 bg-white border border-slate-200 rounded-xl overflow-hidden">
     <svg id="arch-svg" class="w-full h-full block"></svg>
     <svg id="arch-mini" class="hidden"><title>The whole map: click to move there</title></svg>
+    <div id="arch-ovlegend" class="hidden absolute right-3 top-3 max-w-xs bg-white/95 border border-slate-200 rounded-lg px-3 py-2 text-[11px] text-slate-600 shadow-sm"></div>
     <div id="arch-status" class="absolute inset-0 flex items-center justify-center text-sm text-slate-500 bg-white/70">Loading the map…</div>
     <div class="absolute left-3 bottom-2 flex items-center gap-3 text-[11px] text-slate-500 bg-white/85 rounded px-2 py-1 pointer-events-none">
       <span class="flex items-center gap-1"><svg width="22" height="6"><path d="M1 3h18" stroke="#94a3b8" stroke-width="2"/></svg>depends on</span>

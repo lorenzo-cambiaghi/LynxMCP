@@ -1370,6 +1370,11 @@ class CodebaseBackend(SourceBackend):
         G = self.graph.graph if self.graph is not None else None
         return assess(self.source_config["path"], G, history, base)
 
+    def history_index(self, days: int = 180) -> dict:
+        """Commits per file and their authors, for the map's overlays."""
+        self._before_read()
+        return self._git_history().commit_index(days=days)
+
     def history_stats(self, days: int = 180) -> dict:
         """Per file: commits, fix commits, authors, last change, recent churn."""
         self._before_read()

@@ -104,6 +104,26 @@ def register(app) -> None:
             raise HTTPException(status_code=404, detail=f"no node {id!r} in {source}")
         return roll.details(G, id)
 
+    @app.get("/api/architecture/overlay")
+    def architecture_overlay(source: Optional[str] = Query(None), path: str = Query(""),
+                             days: int = Query(180, ge=1, le=3650)):
+        """The git history of each part of a view, for the map's colours.
+        `available` is false, with the reason, when the source has no git."""
+        source, _, roll = _rollup(app, source)
+        backend = _get_manager(app).get(source)
+        if not hasattr(backend, "history_index"):
+            return {"available": False, "reason": "not a codebase source"}
+        try:
+            index = backend.history_index(days=days)
+        except Exception as e:  # git off, not a repository, git missing
+            return {"available": False, "reason": str(e)}
+        try:
+            out = roll.overlay(path, index)
+        except KeyError:
+            raise HTTPException(status_code=404, detail=f"no folder {path!r} in {source}")
+        out["available"] = True
+        return out
+
     @app.get("/api/architecture/search")
     def architecture_search(q: str = "", source: Optional[str] = Query(None)):
         source, _, roll = _rollup(app, source)

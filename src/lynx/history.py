@@ -328,6 +328,31 @@ class GitHistory:
         finally:
             db.close()
 
+    def commit_index(self, days: int = 180, now: float | None = None) -> dict:
+        """Per file of the source, the ids of the commits that touched it and
+        its lines changed in the window; per commit, its time, author and
+        whether it is a fix. What a folder's numbers are added up from
+        without counting twice a commit that touched two of its files."""
+        self.update()
+        since = int((now or time.time()) - days * 86400)
+        db = self._connect()
+        try:
+            where, args = self._where(self._prefix.rstrip("/"), True)
+            files: dict = {}
+            lines: dict = {}
+            for p, cid, ts, n in db.execute(
+                    f"SELECT ch.path, c.id, c.ts, ch.added + ch.deleted FROM changes ch"
+                    f" JOIN commits c ON c.id = ch.commit_id WHERE {where}", args):
+                key = self._show(p)
+                files.setdefault(key, set()).add(cid)
+                if ts >= since:
+                    lines[key] = lines.get(key, 0) + n
+            commits = {cid: (ts, author, fix, nfiles) for cid, ts, author, fix, nfiles in db.execute(
+                "SELECT id, ts, author_key, fix, nfiles FROM commits")}
+            return {"files": files, "lines": lines, "commits": commits, "since": since, "days": days}
+        finally:
+            db.close()
+
     def file_stats(self, days: int = 180, now: float | None = None) -> dict:
         """Per file of the source: commits and lines changed in the window,
         commits ever, fix commits ever, authors ever, last change. For

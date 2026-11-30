@@ -570,13 +570,33 @@ index, and only the one that owns it does the indexing (see
   `find_tests_for` / `find_similar`; the composed `describe_symbol`,
   `impact`, `module_summary` and `repo_overview`; all ten `graph_query`
   operations behind one operation selector; `export_graph`, which writes a
-  shareable view and links straight to it; and `search_diff`. Faster than
-  spinning up a client to validate that a query works.
+  shareable view and links straight to it; and, in the Git tab,
+  `search_diff`, `history` and `change_risk`. Faster than spinning up a
+  client to validate that a query works.
 
   The composed tools and the graph operations show their output verbatim,
   in the same text your AI client receives. The point of a playground is to
   see what the agent sees, so tuning a source means reading the real
   answer rather than a prettier rendering of it.
+- **Architecture**: the code graph rolled up to folders, for a person
+  studying how the code hangs together. Each part of a view (a folder, a
+  group of folders sharing a dotted name, or a file) stands in a column by
+  its longest chain of dependencies, so what it uses is to its right and
+  the foundations line up at the right edge. The links that close a cycle
+  are red, and the side panel lists them lightest first, as the places a
+  cycle could be cut. A folder opens on its children with the code around
+  it at the sides; any part can be seen alone, what uses it at its left and
+  what it uses at its right, with the counts; a line opens the calls, type
+  uses, bases and imports behind it. *Lines* picks the red ones only, the
+  links no longer path implies, every link, or *changed together*: pairs
+  of parts the same commits changed while their code has no link, at least
+  3 commits and a quarter of the less changed one's, the 12 strongest.
+  *Color by* puts a bar on each part, its value written beside it: commits
+  in the last 180 days, fix commits, the bus factor (one author behind 80%
+  of the commits of a part with 5 or more), or clusters of parts more
+  linked to each other than to the rest. Commits come from git
+  (`git_integration`); a commit touching several files of a part counts
+  once. The download button saves the view as an SVG file.
 - **Feedback** (dashboard card): the reports your AI clients filed when
   they exhausted search and still couldn't find what they needed. Each one
   names a source, a filter or a chunking setting worth a second look. Local

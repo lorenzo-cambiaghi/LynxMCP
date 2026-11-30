@@ -9,14 +9,14 @@
   var NS = "http://www.w3.org/2000/svg";
   var REL = ["calls", "uses_type", "inherits", "imports"];
   var REL_NAME = {calls: "calls", uses_type: "types", inherits: "inheritance", imports: "imports"};
-  var W = 196, H = 48, GX = 118, GY = 16;
+  var W = 196, H = 56, GX = 118, GY = 16;
   var MIN_K = 0.7;  // below this the labels stop being readable
   var BIG = 24;      // a view with more parts draws only the red lines until asked
 
   var st = {
     source: cfg.source || "", data: null, sel: null, hover: null,
     rels: {calls: true, uses_type: true, inherits: true, imports: true},
-    ego: null, lines: null, linesChosen: false, t: {x: 0, y: 0, k: 1}, pos: {}, byId: {}, details: {}, box: null
+    ego: null, lines: null, linesChosen: false, color: "none", ov: {}, t: {x: 0, y: 0, k: 1}, pos: {}, byId: {}, details: {}, box: null
   };
   var world, edgeEls = [], nodeEls = {};
 
@@ -221,7 +221,8 @@
     });
 
     var edges = el("g"), hits = el("g"), nodes = el("g");
-    world.appendChild(edges); world.appendChild(hits); world.appendChild(nodes);
+    var tog = el("g", {id: "arch-tog"});
+    world.appendChild(tog); world.appendChild(edges); world.appendChild(hits); world.appendChild(nodes);
     g.edges.forEach(function (e) {
       var dpath = edgePath(e);
       // In the focus view a line running right to left goes against its sides: a cycle with the part in focus.
@@ -245,6 +246,149 @@
     });
     g.nodes.forEach(function (n) { nodes.appendChild(card(n)); });
     restyle();
+    paint();
+    drawTogether();
+  }
+
+  // -------------------------------------------------------------------
+  // Colour by: the bar on top of each card, with its value written beside
+  // it (a colour never carries the meaning alone) and a legend
+  // -------------------------------------------------------------------
+
+  var BLUES = ["#cce3fd", "#9dc8f7", "#519ced", "#2370cd", "#0f4a96"];
+  var GROUPS = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2"];  // red is the cycles'
+  var WARN = "#fbb315";
+
+  function paint() {
+    var legend = document.getElementById("arch-ovlegend");
+    var mode = st.color;
+    var hist = mode === "changes" || mode === "fixes" || mode === "bus";
+    var data = hist ? st.ov[st.data.id] : null;
+    if (hist && !data) {
+      clearPaint();
+      legend.classList.remove("hidden");
+      legend.textContent = "Reading the history…";
+      overlayFor(st.data.id).then(function () {
+        if (st.color === mode) paint();
+      }).catch(function (e) { legend.textContent = e.message; });
+      return;
+    }
+    if (hist && !data.available) {
+      clearPaint();
+      legend.classList.remove("hidden");
+      legend.textContent = "No git history for this source: " + data.reason;
+      return;
+    }
+    if (mode === "none") { clearPaint(); legend.classList.add("hidden"); return; }
+    var val = function (id) {
+      var n = data ? data.nodes[id] : null;
+      if (mode === "changes") return n ? n.recent : 0;
+      if (mode === "fixes") return n ? n.fixes : 0;
+      if (mode === "bus") return n ? n.bus : 0;
+      return null;
+    };
+    var cuts = [];
+    if (mode === "changes" || mode === "fixes") {
+      var vs = [];
+      for (var id in nodeEls) { var v = val(id); if (v > 0) vs.push(v); }
+      vs.sort(function (a, b) { return a - b; });
+      cuts = [0.2, 0.4, 0.6, 0.8].map(function (q) { return vs.length ? vs[Math.floor(q * (vs.length - 1))] : 0; });
+    }
+    var unit = mode === "changes" ? "changes" : "fixes";
+    for (var key in nodeEls) {
+      var g = nodeEls[key], n = g._node, color = null, text = "";
+      if (mode === "changes" || mode === "fixes") {
+        var x = val(key);
+        if (x > 0) {
+          var step = 0;
+          while (step < 4 && x > cuts[step]) step++;
+          color = BLUES[step];
+          text = x + " " + unit;
+        }
+      } else if (mode === "bus") {
+        var o = data.nodes[key];
+        if (o && o.commits) {
+          text = "bus " + o.bus;
+          if (o.bus === 1 && o.commits >= 5) color = WARN;
+        }
+      } else if (mode === "cluster") {
+        if (n.cluster != null) {
+          color = n.cluster < GROUPS.length ? GROUPS[n.cluster] : "#94a3b8";
+          text = "group " + (n.cluster + 1);
+        }
+      }
+      g._bar.style.display = color ? "block" : "none";
+      if (color) g._bar.setAttribute("fill", color);
+      g._ov.textContent = text;
+    }
+    legend.classList.remove("hidden");
+    legend.innerHTML = legendHtml(mode, cuts, data);
+  }
+
+  function clearPaint() {
+    for (var key in nodeEls) { nodeEls[key]._bar.style.display = "none"; nodeEls[key]._ov.textContent = ""; }
+  }
+
+  function legendHtml(mode, cuts, data) {
+    if (mode === "changes" || mode === "fixes") {
+      var title = mode === "changes" ? "Commits in the last " + data.days + " days" : "Fix commits, by message, all time";
+      var lo = 1, parts = [];
+      for (var i = 0; i < 5; i++) {
+        var hi = i < 4 ? cuts[i] : null;
+        var range = hi == null ? (lo + " and more") : (hi <= lo ? String(lo) : lo + "-" + hi);
+        if (i < 4 && i > 0 && cuts[i] === cuts[i - 1]) continue;
+        parts.push('<span class="mr-2 whitespace-nowrap"><i class="sw" style="background:' + BLUES[i] + '"></i>' + esc(range) + "</span>");
+        if (hi != null) lo = hi + 1;
+      }
+      return '<div class="font-semibold text-slate-700 mb-1">' + title + "</div>" + parts.join("") +
+             '<div class="text-slate-400 mt-1">No bar: none. A commit touching several files of a part counts once.</div>';
+    }
+    if (mode === "bus") {
+      return '<div class="font-semibold text-slate-700 mb-1">Bus factor</div>' +
+             '<div>The fewest authors behind 80% of a part\'s commits.</div>' +
+             '<div class="mt-1"><i class="sw" style="background:' + WARN + '"></i>one author, on a part with 5 commits or more</div>';
+    }
+    if (mode === "cluster") {
+      var seen = {};
+      st.data.nodes.forEach(function (n) { if (n.cluster != null) seen[n.cluster] = (seen[n.cluster] || 0) + 1; });
+      var ks = Object.keys(seen).map(Number).sort(function (a, b) { return a - b; });
+      if (!ks.length) return '<div>No clusters: too few parts or links here.</div>';
+      return '<div class="font-semibold text-slate-700 mb-1">Clusters of links</div>' +
+             '<div class="mb-1">Parts more linked to each other than to the rest, whatever their folders.</div>' +
+             ks.map(function (k) {
+               var c = k < GROUPS.length ? GROUPS[k] : "#94a3b8";
+               return '<span class="mr-2 whitespace-nowrap"><i class="sw" style="background:' + c + '"></i>group ' + (k + 1) + " (" + seen[k] + ")</span>";
+             }).join("");
+    }
+    return "";
+  }
+
+  // The view as a file: the drawing at its own size, with its styles inside.
+  function exportSvg() {
+    if (!st.box) return;
+    var b = st.box, pad = 24;
+    var clone = svg.cloneNode(true);
+    clone.querySelectorAll(".hit").forEach(function (h) { h.remove(); });
+    var w = clone.querySelector("#world");
+    w.removeAttribute("transform");
+    var x = b.x0 - pad, y = b.y0 - pad, width = b.x1 - b.x0 + 2 * pad, height = b.y1 - b.y0 + 2 * pad;
+    clone.setAttribute("viewBox", x + " " + y + " " + width + " " + height);
+    clone.setAttribute("width", Math.round(width));
+    clone.setAttribute("height", Math.round(height));
+    clone.setAttribute("xmlns", NS);
+    clone.removeAttribute("class");
+    var style = document.createElementNS(NS, "style");
+    style.textContent = (document.getElementById("arch-style") || {}).textContent || "";
+    clone.insertBefore(style, clone.firstChild);
+    var bg = el("rect", {x: x, y: y, width: width, height: height, fill: "#ffffff"});
+    clone.insertBefore(bg, style.nextSibling);
+    var blob = new Blob([new XMLSerializer().serializeToString(clone)], {type: "image/svg+xml"});
+    var a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = (st.source + "-" + (st.data.label || "map")).replace(/[^A-Za-z0-9_.-]+/g, "_") + ".svg";
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 0);
   }
 
   function edgePath(e) {
@@ -272,14 +416,20 @@
     var cls = "node k-" + n.kind + (n.side ? " ctx" : "") + (n.cycle != null ? " cyc" : "");
     var g = el("g", {class: cls, transform: "translate(" + p.x + "," + p.y + ")"});
     var tip = (n.side ? "Outside this folder: " : "") + n.name + "\n" + sizeLine(n) +
+              (n.used_by ? "\nUsed by " + n.used_by + " other parts here" + (n.hub ? " (a hub)" : "") : "") +
               (n.cycle != null ? "\nIn a cycle" : "") + (n.open ? "\nDouble-click to open" : "");
     g.appendChild(el("title", {}, tip));
     if (n.kind === "group") g.appendChild(el("rect", {x: 4, y: 4, width: W, height: H, rx: 8, class: "stack"}));
     g.appendChild(el("rect", {width: W, height: H, rx: 8, class: "box"}));
+    var bar = el("rect", {x: 1, y: 1, width: W - 2, height: 5, rx: 2.5, class: "bar"});
+    g.appendChild(bar);
     var room = n.open ? 21 : 24;
     g.appendChild(el("text", {x: 12, y: 20, class: "t"}, trunc(n.label, room)));
     g.appendChild(el("text", {x: 12, y: 37, class: "s"}, sizeLine(n)));
     if (n.cycle != null) g.appendChild(el("circle", {cx: W - 10, cy: H - 10, r: 3.5, class: "cycdot"}));
+    var ov = el("text", {x: 12, y: 49, class: "ov"});
+    g.appendChild(ov);
+    g._bar = bar; g._ov = ov; g._node = n;
     if (n.open) {
       var o = el("g", {class: "open", transform: "translate(" + (W - 28) + ",6)"});
       o.appendChild(el("title", {}, "Open " + n.label));
@@ -312,7 +462,8 @@
       var e = x.e, n = weight(e);
       var touches = focus && (e.a === focus || e.b === focus);
       var isSel = selEdge && e.a === selEdge[0] && e.b === selEdge[1];
-      var show = n > 0 && (st.ego || st.lines === "all" || (st.lines === "main" && e.skel) || x.back || touches || isSel);
+      var together = st.lines === "together" && !st.ego;
+      var show = n > 0 && (st.ego || st.lines === "all" || (st.lines === "main" && e.skel) || (!together && x.back) || touches || isSel);
       x.p.style.display = show ? "" : "none";
       x.h.style.display = show ? "" : "none";
       if (x.lab) { x.lab.style.display = show ? "" : "none"; x.lab.textContent = fmt(n); }
@@ -327,6 +478,9 @@
         (x.back ? "\nAgainst the flow: part of a cycle" : "");
     });
     svg.classList.toggle("focus", !!(focus || selEdge));
+    document.querySelectorAll("#arch-tog .tog").forEach(function (p) {
+      p.classList.toggle("lit", !!focus && (p._a === focus || p._b === focus));
+    });
     for (var id in nodeEls) {
       nodeEls[id].classList.toggle("dim", !!(focus || selEdge) && !lit[id]);
       nodeEls[id].classList.toggle("sel", !!(st.sel && (st.sel.node === id)));
@@ -479,6 +633,16 @@
       }
       h.push("</div>");
     });
+    if (st.lines === "together") {
+      var tg = togetherShown();
+      h.push("<h3>Changed together, no code link</h3>");
+      if (!tg.length) h.push('<div class="text-slate-500">' + (st.ov[d.id] ? "No pair here: what changes together is linked in the code." : "Reading the history…") + "</div>");
+      tg.forEach(function (t) {
+        h.push('<div class="flex justify-between gap-2 px-1.5"><span class="truncate">' + esc(st.byId[t.a].label) + " ~ " +
+               esc(st.byId[t.b].label) + '</span><span class="text-slate-400 shrink-0">' + t.n + " commits, " +
+               Math.round(t.share * 100) + "%</span></div>");
+      });
+    }
     h.push("<h3>Reading the map</h3>",
            '<ul class="list-disc pl-4 space-y-1 text-slate-600">',
            "<li>Each part depends on what stands to its right; the foundations are at the right edge.</li>",
@@ -608,6 +772,65 @@
     document.querySelectorAll("#arch-lines [data-lines]").forEach(function (b) {
       b.setAttribute("aria-pressed", b.getAttribute("data-lines") === v ? "true" : "false");
     });
+    drawTogether();
+  }
+
+  // Parts the same commits changed: dashed violet lines, thicker for more
+  // commits, and stronger where their code has no link at all.
+  // The pairs worth a line: parts of this folder (not the code around it),
+  // with no link in the code, changed together in at least a quarter of the
+  // less changed one's commits; the 12 strongest. Tests change with their
+  // code and big parts share commits by chance: neither says anything.
+  function togetherShown() {
+    var data = st.ov[st.data.id];
+    if (!data || !data.available) return [];
+    var linked = {};
+    st.data.edges.forEach(function (e) { linked[e.a + "|" + e.b] = linked[e.b + "|" + e.a] = true; });
+    return data.together.filter(function (t) {
+      return st.byId[t.a] && st.byId[t.b] && !st.byId[t.a].side && !st.byId[t.b].side &&
+             !linked[t.a + "|" + t.b] && t.share >= 0.25;
+    }).sort(function (x, y) { return y.n - x.n || y.share - x.share; }).slice(0, 12);
+  }
+
+  // One request per view for the history, however many parts of the page ask.
+  function overlayFor(id) {
+    st.ovp = st.ovp || {};
+    if (!st.ovp[id]) {
+      st.ovp[id] = api("/api/architecture/overlay", {path: id}).then(function (o) { st.ov[id] = o; return o; },
+                                                                      function (e) { delete st.ovp[id]; throw e; });
+    }
+    return st.ovp[id];
+  }
+
+  function drawTogether() {
+    var layer = document.getElementById("arch-tog");
+    if (!layer) return;
+    layer.innerHTML = "";
+    if (st.lines !== "together" || st.ego || !st.data) return;
+    var data = st.ov[st.data.id];
+    if (!data) {
+      status("Reading the history…");
+      overlayFor(st.data.id).then(function (o) {
+        status(null);
+        if (!o.available) status("No git history for this source: " + o.reason);
+        else { drawTogether(); if (!st.sel) panel(); }
+      }).catch(function (e) { status(e.message); });
+      return;
+    }
+    if (!data.available) return;
+    togetherShown().forEach(function (t) {
+      var a = st.pos[t.a], b = st.pos[t.b];
+      if (!a || !b) return;
+      var x1 = a.x + W / 2, y1 = a.y + H / 2, x2 = b.x + W / 2, y2 = b.y + H / 2;
+      var mx = (x1 + x2) / 2, my = (y1 + y2) / 2 - Math.min(80, Math.abs(x2 - x1) / 6 + 20);
+      var p = el("path", {d: "M" + x1 + "," + y1 + " Q" + mx + "," + my + " " + x2 + "," + y2,
+                          class: "tog nocode",
+                          "stroke-width": (1 + Math.min(5, Math.log2(t.n))).toFixed(2)});
+      p._a = t.a; p._b = t.b;
+      p.appendChild(el("title", {}, st.byId[t.a].label + " and " + st.byId[t.b].label + ": changed by the same " + t.n +
+                                  " commits (" + Math.round(t.share * 100) + "% of the less changed one's); their code has no link"));
+      layer.appendChild(p);
+    });
   }
   document.getElementById("arch-lines").addEventListener("click", function (ev) {
     var b = ev.target.closest("[data-lines]");
@@ -615,8 +838,14 @@
     st.linesChosen = true;
     setLines(b.getAttribute("data-lines"));
     restyle();
+    if (!st.sel) panel();
   });
   document.getElementById("arch-fit").addEventListener("click", fit);
+  document.getElementById("arch-export").addEventListener("click", exportSvg);
+  document.getElementById("arch-color").addEventListener("change", function () {
+    st.color = this.value;
+    paint();
+  });
   document.getElementById("arch-crumbs").addEventListener("click", function (ev) {
     if (ev.target.closest("[data-unego]")) { ev.preventDefault(); return setEgo(null, "push"); }
     var a = ev.target.closest("[data-path]");
