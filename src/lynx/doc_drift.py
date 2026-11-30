@@ -30,6 +30,8 @@ from collections import Counter
 DOC_EXTENSIONS = (".md", ".mdx", ".rst")
 _LINK = re.compile(r"\[[^\]]*\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)")
 _SPAN = re.compile(r"`([^`\n]+)`")
+# A Markdown page writes its pictures and captions in HTML too.
+_HTML_REF = re.compile(r"""\b(?:src|href)\s*=\s*["']([^"']+)["']""")
 _FENCE = re.compile(r"^(`{3,}|~{3,})(.*)$")
 _PATH = re.compile(r"^\.{0,2}/?[\w.@-]+(?:/[\w.@-]+)+/?$")
 _FILE_EXT = frozenset(("py", "cs", "js", "jsx", "ts", "tsx", "mjs", "md", "mdx", "rst", "txt", "json", "toml",
@@ -87,7 +89,7 @@ def check(root: str, doc_files, code_words: Counter, *, target: str = "", limit:
                 continue
             # A link written inside `code` is an example, not a link.
             prose = _SPAN.sub(lambda s: " " * len(s.group(0)), line)
-            for m in _LINK.finditer(prose):
+            for m in list(_LINK.finditer(prose)) + list(_HTML_REF.finditer(prose)):
                 ref = m.group(1).split("#", 1)[0].split("?", 1)[0]
                 if not ref or "://" in ref or ref.startswith(("mailto:", "#")) or any(c in ref for c in "<>*{}"):
                     continue

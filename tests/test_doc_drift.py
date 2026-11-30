@@ -13,6 +13,7 @@ The workflow is `.github/workflows/ci.yml`.
 Call `known_func()` or `gone_func()`, with `GITHUB_TOKEN` set.
 A link is written `[text](nowhere/example.py)`; from the root, [the app](/src/app.py) and [the lost](/src/lost.py).
 The header is `src/Missing.PY`.
+<img src="img/gone.png" alt="a picture renamed since"> <a href="../src/app.py">the app</a>
 
 ```bash
 cat src/fenced_away.py
@@ -53,9 +54,10 @@ def test_a_missing_link_is_certain_and_a_missing_path_likely(tmp_path, monkeypat
     got = [(f["doc"], f["line"], f["ref"], f["level"]) for f in out["findings"]]
     assert got == [("docs/guide.md", 3, "../src/old.py", "certain"),
                    ("docs/guide.md", 9, "/src/lost.py", "certain"),
+                   ("docs/guide.md", 11, "img/gone.png", "certain"),
                    ("docs/guide.md", 5, "src/gone.py", "likely"),
                    ("docs/guide.md", 10, "src/Missing.PY", "likely")], got
-    assert out["counts"] == {"certain": 2, "likely": 2}
+    assert out["counts"] == {"certain": 3, "likely": 2}
 
 
 def test_a_name_no_code_file_writes_is_possible_and_listed_only_when_asked(tmp_path):

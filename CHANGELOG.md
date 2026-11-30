@@ -33,7 +33,8 @@ their code has no link. About 30 lines on a 1.4-million-line library.
 
 A `doc_drift` tool (full profile), `lynx doc-drift [PATH]` and a playground
 panel check a source's Markdown against its files: a link to a file that
-does not exist is certain; a path in backticks with a `/` and a code, doc
+does not exist, written in Markdown or as an HTML `src` or `href` (a
+picture, a caption), is certain; a path in backticks with a `/` and a code, doc
 or config extension that matches no file, also as the end of a file's
 path (`graph/query.py`), is likely; on request, a name that reads as code
 and no code file writes is possible. Fenced code, web links, placeholders,
