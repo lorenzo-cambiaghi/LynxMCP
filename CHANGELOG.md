@@ -4,6 +4,21 @@
 
 ### Added
 
+A `history` tool, `lynx history PATH` and a panel in the playground say what
+git knows about a file or a folder before it is changed: commits and lines
+changed, all time and in a window of days; its authors and the bus factor
+(the fewest authors behind 80% of its commits); the files that usually
+change in the same commits, with how many they share; and the commits whose
+message says they fixed a bug. The commits are read once into a small store
+next to the index and then only the new ones: on a private library of 6,765
+commits the first read took 23 seconds and each answer after it a tenth of a
+second. Renames are followed, so the commits of `old.py` count for the file
+now called `new.py`. A commit that touches more than 40 files (a reformat, a
+rename sweep) ties none of them together. A `.mailmap` merges an author's
+identities, and a branch that no longer holds the last commit read is read
+again. It needs `git_integration`, is in the standard profile, and the
+command reads git alone, with no index to load.
+
 LynxManager has an Architecture page: the code graph rolled up to folders,
 for a person who wants to see how a codebase hangs together. Each folder of
 a view gets a column by its longest chain of dependencies, so what it uses
