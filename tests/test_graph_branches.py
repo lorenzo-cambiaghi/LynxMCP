@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 FILES = {
     # if, and, elif, for, while, except, a conditional expression, and the
     # if of `inner`, which the graph keeps no node of: 8.
@@ -43,3 +45,68 @@ def test_branches_are_counted_alike_in_python_javascript_and_csharp(tmp_path):
     layer.rebuild(force=True)
     got = {d["label"]: d.get("branches") for _, d in layer.graph.nodes(data=True) if d.get("kind") == "function"}
     assert got == {"f": 8, "g": 7, "C.H": 7}, got
+
+
+# One function per grammar, with every construct its language forks on. The
+# default of a multi-way branch (`default`, `else ->`, `_ =>`) is the path
+# taken when no case is: no fork of its own.
+GRAMMARS = {
+    # if, guard, for, while, repeat-while, two cases, &&, ||, ??, catch, a
+    # ternary; Swift's `do` is a block for catch, not a loop: 12.
+    ".swift": ("func f(a: Int, b: Int?) -> Int {\n"
+               "  if a > 0 { }\n  guard a < 9 else { return 0 }\n  for i in 0..<a { }\n"
+               "  while a > 1 { }\n  repeat { } while a > 2\n"
+               "  switch a { case 1: break\n case 2: break\n default: break }\n"
+               "  let c = a > 1 && a < 5\n  let d = a > 1 || a < 5\n  let e = b ?? 3\n"
+               "  do { try g() } catch { }\n  return a > 0 ? 1 : 2\n}\n", 12),
+    # if, for, while, do-while, two cases with colons, two with arrows, &&,
+    # catch, a ternary: 11.
+    ".java": ("class C { int f(int a) {\n"
+              "  if (a > 0) { }\n  for (int i = 0; i < a; i++) { }\n  while (a > 1) { }\n  do { } while (a > 2);\n"
+              "  switch (a) { case 1: break; case 2: break; default: break; }\n"
+              "  int r = switch (a) { case 1 -> 1; case 2 -> 2; default -> 0; };\n"
+              "  boolean c = a > 1 && a < 5;\n  try { } catch (Exception e) { }\n  return a > 0 ? 1 : 2;\n} }\n", 11),
+    # if, for, while, do-while, two when entries, &&, ?:, catch: 9.
+    ".kt": ("fun f(a: Int, b: Int?): Int {\n"
+            "  if (a > 0) { }\n  for (i in 0..a) { }\n  while (a > 1) { }\n  do { } while (a > 2)\n"
+            "  when (a) { 1 -> {} \n 2 -> {} \n else -> {} }\n"
+            "  val c = a > 1 && a < 5\n  val e = b ?: 3\n  try { } catch (e: Exception) { }\n  return a\n}\n", 9),
+    # if, elif, for, while, the for and the if of a comprehension, and,
+    # except, a conditional expression: 9.
+    ".py": ("def f(a, xs):\n    if a:\n        pass\n    elif a > 1:\n        pass\n"
+            "    for x in xs:\n        pass\n    while a:\n        pass\n"
+            "    ys = [x for x in xs if x > 0]\n    c = a and xs\n"
+            "    try:\n        pass\n    except E:\n        pass\n    return 1 if a else 2\n", 9),
+    # if, for, while, loop, two match arms, &&: 7.
+    ".rs": ("fn f(a: i32) -> i32 {\n  if a > 0 { }\n  for i in 0..a { }\n  while a > 1 { }\n  loop { break; }\n"
+            "  match a { 1 => {}, 2 => {}, _ => {} }\n  let c = a > 1 && a < 5;\n  a\n}\n", 7),
+    # if, for, while, do-while, two cases, &&, catch, a ternary: 9.
+    ".cpp": ("int f(int a) {\n  if (a > 0) { }\n  for (int i = 0; i < a; i++) { }\n  while (a > 1) { }\n"
+             "  do { } while (a > 2);\n  switch (a) { case 1: break; case 2: break; default: break; }\n"
+             "  bool c = a > 1 && a < 5;\n  try { } catch (...) { }\n  return a > 0 ? 1 : 2;\n}\n", 9),
+    # if, foreach, two switch sections, two switch arms, ??, catch, a ternary: 9.
+    ".cs": ("class C { int F(int a, int? b) {\n  if (a > 0) { }\n  foreach (var x in new int[0]) { }\n"
+            "  switch (a) { case 1: break; case 2: break; default: break; }\n"
+            "  var r = a switch { 1 => 1, 2 => 2, _ => 0 };\n  var e = b ?? 3;\n"
+            "  try { } catch (System.Exception) { }\n  return a > 0 ? 1 : 2;\n} }\n", 9),
+    # if, for, two cases, &&: 5.
+    ".go": ("package m\nfunc f(a int) int {\n  if a > 0 { }\n  for i := 0; i < a; i++ { }\n"
+            "  switch a { case 1:\n case 2:\n default: }\n  c := a > 1 && a < 5\n  _ = c\n  return a\n}\n", 5),
+    # if, for..of, while, two cases, &&, ??, catch, a ternary: 9.
+    ".ts": ("function f(a: number, b?: number): number {\n  if (a > 0) { }\n  for (const x of [1]) { }\n"
+            "  while (a > 1) { }\n  switch (a) { case 1: break; case 2: break; default: break; }\n"
+            "  const c = a > 1 && a < 5;\n  const e = b ?? 3;\n  try { } catch (e) { }\n"
+            "  return a > 0 ? 1 : 2;\n}\n", 9),
+}
+
+
+@pytest.mark.parametrize("ext", sorted(GRAMMARS))
+def test_every_grammar_counts_its_forks_and_not_its_defaults(ext, tmp_path):
+    from lynx.graph.extractor import extract_file
+    code, want = GRAMMARS[ext]
+    path = tmp_path / ("f" + ext)
+    path.write_text(code, encoding="utf-8")
+    res = extract_file(str(path), code)
+    if res is None:
+        pytest.skip(f"no grammar for {ext}")
+    assert [n.get("branches") for n in res["nodes"] if n.get("kind") == "function"] == [want]

@@ -2316,24 +2316,42 @@ def _cs_receiver(call_node, source: bytes, declared: dict) -> tuple:
 # shared, `if_statement` in Python, JavaScript, C# and Java alike). Cyclomatic
 # complexity is one more than their count, as lizard and the like reckon it.
 BRANCH_TYPES = frozenset({
-    "if_statement", "elif_clause", "if_expression", "if_let_expression", "else_if_clause",
+    "if_statement", "elif_clause", "if_expression", "if_let_expression", "else_if_clause", "if_clause",
     "for_statement", "for_in_statement", "foreach_statement", "enhanced_for_statement",
     "for_expression", "for_range_loop", "for_in_clause",
-    "while_statement", "while_expression", "do_statement", "loop_expression",
+    "while_statement", "while_expression", "do_statement", "do_while_statement", "repeat_while_statement",
+    "loop_expression",
     "case_clause", "switch_case", "switch_section", "case_statement", "match_arm", "when_entry",
     "expression_case", "type_case", "communication_case", "switch_expression_arm",
-    "catch_clause", "except_clause", "rescue",
+    "switch_block_statement_group", "switch_rule", "switch_entry",
+    "catch_clause", "catch_block", "except_clause", "rescue",
     "conditional_expression", "ternary_expression", "guard_statement",
-    "boolean_operator",
+    "boolean_operator", "conjunction_expression", "disjunction_expression", "nil_coalescing_expression",
 })
-_SHORT_CIRCUIT = frozenset({"&&", "||", "and", "or", "??"})
+_SHORT_CIRCUIT = frozenset({"&&", "||", "and", "or", "??", "?:"})
+# A case of a multi-way branch. Its default (`default`, `else`, `_`) is the
+# path taken when no case is: no decision of its own.
+_CASE_TYPES = frozenset({"case_statement", "switch_section", "switch_expression_arm", "match_arm", "when_entry",
+                         "switch_entry", "switch_block_statement_group", "switch_rule"})
+_DEFAULT_MARKS = frozenset({"default", "default_keyword", "else", "discard"})
+
+
+def _is_default(case) -> bool:
+    for c in case.children:
+        if c.type in _DEFAULT_MARKS:
+            return True
+        if c.type in ("switch_label", "match_pattern") and c.children and c.children[0].type in ("default", "_"):
+            return True
+    return False
 
 
 def _branches(body, own: set) -> int:
     """Where a function body forks: the branch nodes above, and each `&&`,
-    `||` and `??` of a binary expression. A function nested in it that is a
-    node of its own (its span in `own`) counts for itself; one that is not
-    (a Python inner function) is part of this one's paths."""
+    `||`, `??` and `?:` of a binary expression. The default of a multi-way
+    branch is no fork of its own, and a `do` counts as a loop only with its
+    `while` (Swift's `do` is a block for `catch`). A function nested in it
+    that is a node of its own (its span in `own`) counts for itself; one
+    that is not (a Python inner function) is part of this one's paths."""
     n = 0
     stack = list(body.children)
     while stack:
@@ -2342,7 +2360,12 @@ def _branches(body, own: set) -> int:
         if (x.start_byte, x.end_byte) in own:
             continue
         if t in BRANCH_TYPES:
-            n += 1
+            if t in _CASE_TYPES and _is_default(x):
+                pass
+            elif t == "do_statement" and not any(c.type == "while" for c in x.children):
+                pass
+            else:
+                n += 1
         elif t == "binary_expression" and any(c.type in _SHORT_CIRCUIT for c in x.children):
             n += 1
         stack.extend(x.children)
