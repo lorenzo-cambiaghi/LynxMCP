@@ -96,3 +96,17 @@ def test_a_name_reaches_only_code_its_language_can_call(tmp_path: Path):
     assert not [v for u, v, d in G.edges(data=True)
                 if d.get("relation") == "inherits" and G.nodes[u].get("label") == "Thing"
                 and G.nodes[v].get("kind") != "external"]
+
+
+def test_a_csharp_call_reaches_no_method_of_another_language(tmp_path: Path):
+    # C# calls go to their own resolver, which looked up every language's
+    # methods: a Python file has no namespace and no csproj, so it was
+    # visible from anywhere, and `GetObj().MagicRun()` landed in it.
+    code = tmp_path / "code"
+    _write(code / "App.cs", "namespace MyApp;\npublic class Game {\n  object GetObj() { return null; }\n"
+                            "  public void Go() { GetObj().MagicRun(); }\n}\n")
+    _write(code / "Program.cs", "Helper.Make();\n")
+    _write(code / "vendor.py", "class Helper:\n    def MagicRun(self):\n        return 1\n\n"
+                               "    @staticmethod\n    def Make():\n        return 2\n")
+    calls = _calls(_layer(code, tmp_path / "s", [".cs", ".py"]))
+    assert not [c for c in calls if c[1] in ("Helper.MagicRun", "Helper.Make")], calls

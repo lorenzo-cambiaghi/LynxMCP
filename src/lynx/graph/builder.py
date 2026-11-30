@@ -903,14 +903,17 @@ class GraphLayer:
     def _csharp_call_context(self) -> dict:
         """What resolving C# calls by type needs, built once per pass: the
         type owning each method, each type's methods and bases, the
-        extension methods, and what each file can see."""
+        extension methods, and what each file can see. C# types only: a
+        Python class has no namespace and no csproj, so it was visible from
+        everywhere, and a C# call on an unknown receiver landed in it."""
         self.__dict__.pop("_cs_reach", None)  # csproj files may have changed since the last pass
         owner, methods, ext = {}, {}, {}
         for u, v, d in self._graph.edges(data=True):
             if d.get("relation") != "contains":
                 continue
             un, vn = self._nodes_by_id.get(u) or {}, self._nodes_by_id.get(v) or {}
-            if un.get("kind") == "class" and un.get("subkind") not in CSHARP_NAMESPACE_KINDS and vn.get("kind") == "function":
+            if (un.get("kind") == "class" and un.get("lang_key") == "c_sharp"
+                    and un.get("subkind") not in CSHARP_NAMESPACE_KINDS and vn.get("kind") == "function"):
                 owner[v] = u
                 tk = self._type_key(u)
                 leaf = (vn.get("label") or "").rsplit(".", 1)[-1].lower()

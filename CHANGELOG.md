@@ -147,7 +147,11 @@ function of the same name in a minified script: in Lynx's own graph 120 of
 the 836 calls resolved across files went from Python to the JavaScript of
 its web page, and the architecture map showed the graph builder depending on
 the manager. JavaScript and TypeScript still call each other, as do C, C++
-and Objective-C, Java, Kotlin and Scala, and Swift and Objective-C.
+and Objective-C, Java, Kotlin and Scala, and Swift and Objective-C. C#
+calls have a resolver of their own, which looked up the methods of every
+language: a Python class has no namespace and no csproj, so it was visible
+from any C# file, and a call on a receiver of unknown type could land in
+it. It now looks up C# types only.
 
 The graph build waits for `LYNX_PAUSE_FILE` as the embeddings do. Only the
 embeddings waited, so a server restarted after an extractor change rebuilt
