@@ -4,6 +4,22 @@
 
 ### Added
 
+A `dead_code` tool (full profile), `lynx dead-code [PATH]` and a
+playground panel list the functions, methods and types nothing reaches:
+no call, type use or base comes to them in the graph, and their name is
+written once in every file of the source, code, docs and configuration
+alike, in their own declaration. The text test is what keeps the list
+short: a name a framework calls by convention is written in many files,
+an override shares its base's name, a handler named in XAML or a type
+named in JSON is written there. Findings are high (private), medium
+(public, so another project may use it) or low, listed only on request:
+a decorator or attribute on it, `override` or `partial`, a method of a
+type with a base the graph could not resolve, or a name that is another's
+with a short prefix (`IsModeBrush` beside `ModeBrush`, which a command
+system finds by name). On this repository it finds 2, both unused; on a
+private C# library of 8,184 files, 127 public members and types nothing in
+the library names and none private, with 293 more a framework may call.
+
 A `health` tool (full profile), `lynx health [PATH]` and a playground panel
 rank the hotspots of a source: code files both complex and changing, scored
 as commits in a window of days times the square root of one plus their
