@@ -192,6 +192,45 @@ def msbuild_usings(project_dir: str, root: str, cache: dict | None = None) -> se
     return found
 
 
+_MSBUILD_ITEM = re.compile(r'<(ProjectReference|Compile)\s+Include="([^"]+)"')
+
+
+def msbuild_project_refs(project_dir: str, root: str):
+    """What a project's code can use beyond its own folder, as its csproj and
+    the Directory.Build.props/.targets above it (up to `root`) say: the
+    folders of the projects it references, and the files outside its folder
+    it compiles as links. None when a reference names an MSBuild property
+    (`$(Root)src/X/X.csproj`): what the project sees is then unknown."""
+    refs, linked = set(), set()
+    d, root = project_dir, os.path.normpath(root)
+    while d:
+        try:
+            names = [e.path for e in os.scandir(d) if e.name.endswith(".csproj") and d == project_dir
+                     or e.name in ("Directory.Build.props", "Directory.Build.targets")]
+        except OSError:
+            names = []
+        for path in names:
+            try:
+                text = Path(path).read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            for kind, include in _MSBUILD_ITEM.findall(text):
+                if kind == "Compile" and not include.startswith(".."):
+                    continue
+                if "$(" in include or "*" in include:
+                    if kind == "ProjectReference":
+                        return None
+                    continue
+                # An item path is the project's, wherever the line was written.
+                target = os.path.normpath(os.path.join(project_dir, include.replace("\\", os.sep)))
+                (refs if kind == "ProjectReference" else linked).add(
+                    os.path.dirname(target) if kind == "ProjectReference" else target)
+        if os.path.normpath(d) == root or os.path.dirname(d) == d:
+            break
+        d = os.path.dirname(d)
+    return refs, linked
+
+
 class GraphLayer:
     """One graph index per `codebase` source. Lives next to the ChromaDB
     collection in `storage_dir/graph/` and survives process restarts via
@@ -775,6 +814,7 @@ class GraphLayer:
         """What resolving C# calls by type needs, built once per pass: the
         type owning each method, each type's methods and bases, the
         extension methods, and what each file can see."""
+        self.__dict__.pop("_cs_reach", None)  # csproj files may have changed since the last pass
         owner, methods, ext = {}, {}, {}
         for u, v, d in self._graph.edges(data=True):
             if d.get("relation") != "contains":
@@ -868,7 +908,8 @@ class GraphLayer:
             if not targets and recv != "base":
                 simple = {tk[-1].rsplit(".", 1)[-1].lower() for tk in chain}
                 targets = [f for f in cs["ext"].get(name, ())
-                           if ((self._nodes_by_id.get(f) or {}).get("extends") or "").lower() in simple]
+                           if ((self._nodes_by_id.get(f) or {}).get("extends") or "").lower() in simple
+                           and self._csharp_sees(file_path, (self._nodes_by_id.get(f) or {}).get("file"))]
             if not targets and recv in ("self", "this") and owner is not None:
                 # A nested type calling its enclosing type's member.
                 label = (self._nodes_by_id.get(owner) or {}).get("label") or ""
@@ -889,14 +930,16 @@ class GraphLayer:
             targets = [f for f in cs["ext"].get(name, ())
                        if ((self._nodes_by_id.get(f) or {}).get("extends") or "").lower() == tname
                        and not (self._nodes_by_id.get(f) or {}).get("extends_generic")
-                       and (self._nodes_by_id.get(cs["owner"].get(f)) or {}).get("namespace", "") in visible]
+                       and (self._nodes_by_id.get(cs["owner"].get(f)) or {}).get("namespace", "") in visible
+                       and self._csharp_sees(file_path, (self._nodes_by_id.get(f) or {}).get("file"))]
         if not start and (recv in ("unknown", "chain") or (recv in ("self", "this") and owner is None)):
             # (A `Type.Foo()` on a type the codebase does not declare, such
             # as xUnit's `Assert` or `string`, is that type's: no edge. A
             # chain that names no type is a static property: unknown.)
             visible = self._csharp_visible(owner, file_path, cs)
             cands = [f for f in (self._symbol_index.get(name) or [])
-                     if f in cs["owner"] and (self._nodes_by_id.get(cs["owner"][f]) or {}).get("namespace", "") in visible]
+                     if f in cs["owner"] and (self._nodes_by_id.get(cs["owner"][f]) or {}).get("namespace", "") in visible
+                     and self._csharp_sees(file_path, (self._nodes_by_id.get(f) or {}).get("file"))]
             if len({self._type_key(cs["owner"][f]) for f in cands}) == 1:
                 targets = cands
         added = 0
@@ -1082,6 +1125,62 @@ class GraphLayer:
     def _msbuild_usings(self, project_dir: str) -> set:
         return msbuild_usings(project_dir, str(self.codebase_path), self.__dict__.setdefault("_msbuild_using_cache", {}))
 
+    def _csharp_reach(self) -> dict:
+        """csproj folder (normcase) -> the project folders its code can use:
+        itself and what its ProjectReference items reach, through the
+        projects they reference in turn. None for a project whose references
+        could not all be read: it is looked up as if it saw everything."""
+        reach = self.__dict__.get("_cs_reach")
+        if reach is not None:
+            return reach
+        root = str(self.codebase_path)
+        direct: dict = {}
+        todo = sorted({self._csproj_dir(n.get("file") or "") for n in self._nodes_by_id.values()
+                       if n.get("kind") == "file" and (n.get("file") or "").lower().endswith(".cs")} - {""})
+        while todo:
+            p = todo.pop()
+            key = os.path.normcase(p)
+            if key in direct:
+                continue
+            found = msbuild_project_refs(p, root)
+            if found is None:
+                direct[key] = None
+                continue
+            refs, linked = found
+            targets = {os.path.normcase(r) for r in refs}
+            targets |= {os.path.normcase(d) for d in (self._csproj_dir(f) for f in linked) if d}
+            direct[key] = targets
+            todo.extend(r for r in refs if os.path.normcase(r) not in direct and os.path.isdir(r))
+        reach = {}
+        for key in direct:
+            seen, stack = {key}, [key]
+            while stack and seen is not None:
+                nxt = direct.get(stack.pop(), set())
+                if nxt is None:
+                    seen = None
+                    break
+                for y in nxt - seen:
+                    seen.add(y)
+                    stack.append(y)
+            reach[key] = seen
+        self.__dict__["_cs_reach"] = reach
+        return reach
+
+    def _csharp_sees(self, from_file: str, to_file: str) -> bool:
+        """Whether code in `from_file` can name what `to_file` declares, as
+        far as project references go: a type in a project the file's project
+        does not reference is not there for the compiler, whatever its name.
+        A file outside any project, or a project whose references are
+        unknown, sees everything."""
+        a, b = self._csproj_dir(from_file or ""), self._csproj_dir(to_file or "")
+        if not a or not b:
+            return True
+        ka, kb = os.path.normcase(a), os.path.normcase(b)
+        if ka == kb:
+            return True
+        seen = self._csharp_reach().get(ka)
+        return seen is None or kb in seen
+
     def _csharp_usings(self) -> dict:
         """file -> the namespaces it can name without qualifying: its own
         `using` lines (an alias names its target's namespace), the `global
@@ -1116,8 +1215,10 @@ class GraphLayer:
         (`Util.Base`). None visible: the base comes from outside the
         codebase, and no edge is drawn."""
         # A C# file sees C# types only: in a source that also holds Python, a
-        # Python `Item` has no namespace, as a global C# type has none.
-        candidates = [c for c in candidates if (self._nodes_by_id.get(c) or {}).get("lang_key") == "c_sharp"]
+        # Python `Item` has no namespace, as a global C# type has none. And
+        # only those of the projects its project references.
+        candidates = [c for c in candidates if (self._nodes_by_id.get(c) or {}).get("lang_key") == "c_sharp"
+                      and self._csharp_sees(file_path, (self._nodes_by_id.get(c) or {}).get("file"))]
         child = self._nodes_by_id.get(ri["child"]) or {}
         ns = child.get("namespace", "")
         q = ri.get("qualifier")
@@ -1203,6 +1304,7 @@ class GraphLayer:
         """
         added = 0
         imported = usings = None
+        self.__dict__.pop("_cs_reach", None)
         for file_path, items in self._raw_inherits_by_file.items():
             for ri in items:
                 key = ri["base_name"].lower()

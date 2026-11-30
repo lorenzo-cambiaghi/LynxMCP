@@ -557,6 +557,8 @@ def test_an_override_that_keeps_the_promise_of_a_base_in_another_project_is_no_f
     # base leaves abstract is no finding either. Refusing what the base did,
     # or answering its refusal with NotImplemented, still is.
     monkeypatch.setitem(CODE, "src/Scenes/Scenes.csproj", '<Project Sdk="Microsoft.NET.Sdk"></Project>\n')
+    monkeypatch.setitem(CODE, "src/Pkg/Pkg.csproj", ('<Project Sdk="Microsoft.NET.Sdk"><ItemGroup>'
+                                                     '<ProjectReference Include="../Scenes/Scenes.csproj" /></ItemGroup></Project>\n'))
     monkeypatch.setitem(CODE, "src/Scenes/SceneFormat.cs", (
         "namespace Scenes;\npublic abstract class SceneFormat<T> {\n"
         '  public virtual T Make(string json) => throw new NotSupportedException("only writes");\n'

@@ -454,3 +454,41 @@ def test_a_csharp_base_is_never_a_python_class_of_its_name(tmp_path):
     edges = [(G.nodes[v].get("file", ""), d.get("confidence")) for u, v, d in G.edges(data=True)
              if d.get("relation") == "inherits" and G.nodes[u].get("label") == "Sword"]
     assert len(edges) == 1 and edges[0][0].endswith("Item.cs") and edges[0][1] == "resolved", edges
+
+
+# A project sees the types of the projects it references, directly or through
+# others, and no other: a benchmark's global `BenchContent.Add` is not what a
+# library's `Context.Current.Add(1)` calls, and the benchmark's own global
+# `Logbook` is not the library's. On a 1.4-million-line library 4,449 calls
+# and type uses went to a project the caller's project does not reference,
+# and drew cycles between src, tests and benchmarks that the build forbids.
+def _proj(*refs):
+    items = "".join(f'    <ProjectReference Include="{r}" />\n' for r in refs)
+    return f'<Project Sdk="Microsoft.NET.Sdk">\n  <ItemGroup>\n{items}  </ItemGroup>\n</Project>\n'
+
+
+PROJECTS = {
+    "src/Core/Core.csproj": _proj(),
+    "src/Core/Log.cs": "namespace Core;\npublic class Logbook { public void Write() { } }\n",
+    "src/Atlas/Atlas.csproj": _proj(r"..\Core\Core.csproj"),
+    "src/Atlas/Reader.cs": ("using Core;\nnamespace Atlas;\npublic class Reader {\n"
+                            "  public void Read(Logbook log) { Context.Current.Add(1); log.Write(); }\n}\n"),
+    "bench/Bench/Bench.csproj": _proj(r"..\..\src\Atlas\Atlas.csproj"),
+    "bench/Bench/Program.cs": ("public static class BenchContent { public static void Add(int x) { } }\n"
+                               "public class Logbook { }\n"
+                               "public static class Run { public static void Go(Atlas.Reader r, Core.Logbook l) { } }\n"),
+    "tools/Tool/Tool.csproj": _proj(r"$(RepoRoot)src\Core\Core.csproj"),
+    "tools/Tool/Probe.cs": "public class Probe { public void Poke() { Context.Current.Add(2); } }\n",
+}
+
+
+def test_a_project_sees_only_the_projects_it_references(tmp_path):
+    G = _graph(tmp_path, PROJECTS)
+    assert _calls(G, "Reader.Read") == ["Logbook.Write"], "a call bound into a project Atlas does not reference"
+    used = {(G.nodes[u].get("label"), Path(G.nodes[v].get("file")).name) for u, v, d in G.edges(data=True)
+            if d.get("relation") == "uses_type"}
+    assert ("Reader.Read", "Log.cs") in used and ("Reader.Read", "Program.cs") not in used, used
+    # Bench reaches Core through Atlas.
+    assert {("Run.Go", "Reader.cs"), ("Run.Go", "Log.cs")} <= used, used
+    # A reference the graph cannot read leaves the project's lookup as it was.
+    assert _calls(G, "Probe.Poke") == ["BenchContent.Add"]
