@@ -4,6 +4,13 @@
 
 ### Added
 
+An answer says when the index is behind the files: while changed files
+wait to be indexed or a build runs, each tool's answer ends with one line
+naming the source and how many files, in the text and in the structured
+result. Otherwise answers carry nothing more, so they cost no tokens for
+it. The hook tools, whose answers are JSON, and the status tools are left
+as they are.
+
 `lynx brief` writes a short map of a codebase into the file its agents
 already read (`--write CLAUDE.md` or `AGENTS.md`), between two markers
 and leaving the rest of the file alone: the build and test commands of the
