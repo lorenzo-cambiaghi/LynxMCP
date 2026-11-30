@@ -122,6 +122,11 @@ same on every visit; the page draws it in SVG with no library.
 
 ### Fixed
 
+`repo_overview` leaves out what the source's ignore rules leave out of its
+index. It used to scan the whole folder: on this repository the benchmark
+corpora made it report 3,227 Java files and `dotnet build` for a Python
+project.
+
 A C# file sees the types of the projects its project references, directly
 or through others, and no other. The graph read `ProjectReference` nowhere,
 so a name could bind to a namesake in a project the build never lets the
