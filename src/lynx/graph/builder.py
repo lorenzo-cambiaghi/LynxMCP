@@ -161,6 +161,22 @@ def _atomic_write_json(path: Path, data) -> None:
 # ---------------------------------------------------------------------------
 
 
+# Code in one of these languages calls the others by name; any other calls
+# only its own. A Python `set()` is no call to the `set` a minified script
+# defines: in Lynx's own graph 120 of 836 resolved calls across files went
+# from Python to the JavaScript of its web page.
+_CALL_FAMILIES = (frozenset({"javascript", "typescript", "tsx"}), frozenset({"c", "cpp", "objc"}),
+                  frozenset({"java", "kotlin", "scala"}), frozenset({"swift", "objc"}))
+
+
+def _can_call(caller: str, callee: str) -> bool:
+    """Whether code in language `caller` can name what `callee` code
+    defines. An unknown language on either side does not limit it."""
+    if not caller or not callee or caller == callee:
+        return True
+    return any(caller in f and callee in f for f in _CALL_FAMILIES)
+
+
 _MSBUILD_USING = re.compile(r'<Using\s+Include="([^"]+)"([^>]*)>')
 _XML_COMMENT = re.compile(r"<!--.*?-->", re.S)
 
@@ -796,6 +812,10 @@ class GraphLayer:
                     added += self._resolve_csharp_call(rc, file_path, cs)
                     continue
                 candidates = self._symbol_index.get(key) or []
+                lang = (self._nodes_by_id.get(rc["caller"]) or {}).get("lang_key") or ""
+                if lang and candidates:
+                    candidates = [c for c in candidates
+                                  if _can_call(lang, (self._nodes_by_id.get(c) or {}).get("lang_key") or "")]
                 if not candidates:
                     continue
                 reach = imported.get(file_path, set()) | {rc.get("file") or file_path}
@@ -1384,10 +1404,12 @@ class GraphLayer:
                     continue
                 # A base is a type: not a method or a namespace that shares
                 # its name, and not the class itself (`class Field(models.Field)`).
+                lang = (self._nodes_by_id.get(ri["child"]) or {}).get("lang_key") or ""
                 candidates = [c for c in (self._symbol_index.get(key) or [])
                               if c != ri["child"]
                               and (self._nodes_by_id.get(c) or {}).get("kind") == "class"
-                              and (self._nodes_by_id.get(c) or {}).get("subkind") not in CSHARP_NAMESPACE_KINDS]
+                              and (self._nodes_by_id.get(c) or {}).get("subkind") not in CSHARP_NAMESPACE_KINDS
+                              and _can_call(lang, (self._nodes_by_id.get(c) or {}).get("lang_key") or "")]
                 if not candidates:
                     continue
                 if file_path.lower().endswith(".cs"):

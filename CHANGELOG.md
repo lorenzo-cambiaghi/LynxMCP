@@ -141,6 +141,14 @@ same on every visit; the page draws it in SVG with no library.
 
 ### Fixed
 
+A call or a base resolves only to code of a language that can call it. The
+graph went by the name alone, so a Python `set()` or `next()` landed on the
+function of the same name in a minified script: in Lynx's own graph 120 of
+the 836 calls resolved across files went from Python to the JavaScript of
+its web page, and the architecture map showed the graph builder depending on
+the manager. JavaScript and TypeScript still call each other, as do C, C++
+and Objective-C, Java, Kotlin and Scala, and Swift and Objective-C.
+
 The graph build waits for `LYNX_PAUSE_FILE` as the embeddings do. Only the
 embeddings waited, so a server restarted after an extractor change rebuilt
 the graph of a large library from scratch through the measurement turns of

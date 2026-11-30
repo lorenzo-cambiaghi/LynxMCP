@@ -77,3 +77,22 @@ def test_a_typescript_member_call_still_needs_an_import(tmp_path: Path):
     _write(code / "user.ts", "export function go(a: number[]) { a.push(1); }\n")
     calls = _calls(_layer(code, tmp_path / "s", [".ts"]))
     assert not any(src == "go" for src, _dst, _c in calls)
+
+
+def test_a_name_reaches_only_code_its_language_can_call(tmp_path: Path):
+    # Lynx's own graph tied 120 Python calls to builtins, `set()` and `next()`
+    # among them, to the functions of the same name in a minified script.
+    code = tmp_path / "code"
+    _write(code / "app.py", "def run(xs):\n    return set(xs)\n\n\ndef helper():\n    return 1\n\n\n"
+                            "class Thing(Widget):\n    pass\n")
+    _write(code / "vendor.min.js", "function set(a) { return a; }\nfunction call() { return helper(); }\n"
+                                   "class Widget {}\n")
+    _write(code / "page.ts", "export function show() { return set(1); }\n")
+    layer = _layer(code, tmp_path / "s", [".py", ".js", ".ts"])
+    calls = _calls(layer)
+    assert not [c for c in calls if c[0] in ("run", "call")], calls
+    assert ("show", "set", "resolved") in calls, "TypeScript calls JavaScript"
+    G = layer.graph
+    assert not [v for u, v, d in G.edges(data=True)
+                if d.get("relation") == "inherits" and G.nodes[u].get("label") == "Thing"
+                and G.nodes[v].get("kind") != "external"]
