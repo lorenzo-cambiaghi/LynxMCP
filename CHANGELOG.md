@@ -4,6 +4,21 @@
 
 ### Added
 
+The Architecture page shows the history too. *Color by* puts a bar on
+each part of a view with its value written beside it: commits in the
+last 180 days, fix commits, the bus factor (flagged when one author is
+behind 80% of the commits of a part with 5 or more), or clusters of
+parts more linked to each other than to the rest, which need not follow
+the folders (Louvain on the links, seeded so a view is the same every
+time). A commit that touched several files of a part counts once for it.
+*Changed together* draws the pairs of parts the same commits changed
+while their code has no link: at least 3 commits, a quarter of the less
+changed one's, the 12 strongest, also listed in the side panel. In the
+src folder of a private library 15 of 289 pairs pass these tests and 12
+are drawn, most of them one part that changes with others it never names. A
+part many others lean on is marked as a hub, and the view downloads as an
+SVG file with its styles inside.
+
 A `change_risk` tool, `lynx change-risk` and a playground panel say what
 a change touches and may break before it is committed or merged: the
 symbols its lines fall in, the code outside the change that calls them,
