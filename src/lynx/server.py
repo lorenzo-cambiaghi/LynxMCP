@@ -1133,10 +1133,14 @@ def _register_combined_tools(mcp, manager, *, has_graph: bool = False):
             return _format_health(src, out)
 
 
-def _freshness_note(manager) -> str:
-    """One line naming the sources whose index is behind the files, or ""."""
+def _freshness_note(manager, source: str | None = None) -> str:
+    """One line naming the sources whose index is behind the files, or "".
+    With `source` (the call asked about one), that source alone."""
     parts = []
-    for name, backend in list(manager.backends.items()):
+    backends = list(manager.backends.items())
+    if source and source in manager.backends:
+        backends = [(source, manager.backends[source])]
+    for name, backend in backends:
         f = getattr(backend, "freshness", None)
         v = f() if callable(f) else None
         if not v:
@@ -1155,10 +1159,16 @@ def _freshness_note(manager) -> str:
 
 def _with_note(result, note: str):
     """The tool's answer with the note after it, in the text a client reads
-    and in the structured result alike."""
+    and in the structured result alike. The note goes at the end of the
+    answer's last text, not in a block of its own: a client may read the
+    first block only."""
     from mcp.types import TextContent
     content, structured = (result if isinstance(result, tuple) else (result, None))
-    content = list(content) + [TextContent(type="text", text=note)]
+    content = list(content)
+    if content and isinstance(content[-1], TextContent):
+        content[-1] = TextContent(type="text", text=content[-1].text + "\n\n" + note)
+    else:
+        content.append(TextContent(type="text", text=note))
     if isinstance(structured, dict) and isinstance(structured.get("result"), str):
         structured = {**structured, "result": structured["result"] + "\n\n" + note}
     return (content, structured) if isinstance(result, tuple) else content
@@ -1175,9 +1185,10 @@ class LynxServer(FastMCP):
     # A callable giving a note when the index is behind the files (run_server
     # sets it); answers then say so, and say nothing more otherwise.
     freshness_of = None
-    # Their answers are JSON for a hook, or are about the index's state already.
+    # Their answers are JSON for a hook, are about the index's state already,
+    # or come from git and the files themselves, not from the index.
     _NO_FRESHNESS_NOTE = frozenset({"prompt_hook", "read_guard", "get_rag_status", "list_sources",
-                                    "update_source_index", "feedback"})
+                                    "update_source_index", "feedback", "history", "doc_drift"})
     # Tools that read every file of a source or its whole git history: tens
     # of seconds on a large one, minutes for a first read of a long history.
     _SCAN_TOOLS = frozenset({"dead_code", "doc_drift", "history", "change_risk", "health"})
@@ -1236,8 +1247,9 @@ class LynxServer(FastMCP):
         result = await super().call_tool(name, arguments)
         if self.freshness_of is None or name in self._NO_FRESHNESS_NOTE:
             return result
+        source = arguments.get("source") if isinstance(arguments, dict) else None
         try:
-            note = self.freshness_of()
+            note = self.freshness_of(source if isinstance(source, str) else None)
         except Exception:
             note = ""
         return _with_note(result, note) if note else result
@@ -1422,7 +1434,7 @@ def run_server(config_path=None, profile: str | None = None, sources=None, *, co
     # embed the live source catalog: every client gets the usage playbook
     # automatically, without installing a rules file.
     mcp = LynxServer("lynx", instructions=_build_instructions(manager, selected, profile_name))
-    mcp.freshness_of = lambda: _freshness_note(manager)
+    mcp.freshness_of = lambda source=None: _freshness_note(manager, source)
     if http_port is not None:
         mcp.offload_sync_tools()
 

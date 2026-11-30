@@ -15,10 +15,12 @@ subprocess is not in the graph. On a private library tests reach 20,422 of
 
 An answer says when the index is behind the files: while changed files
 wait to be indexed or a build runs, each tool's answer ends with one line
-naming the source and how many files, in the text and in the structured
-result. Otherwise answers carry nothing more, so they cost no tokens for
-it. The hook tools, whose answers are JSON, and the status tools are left
-as they are.
+naming the source and how many files, at the end of the answer's text and
+in the structured result. A call about one source hears about that source
+only. Otherwise answers carry nothing more, so they cost no tokens for it.
+The hook tools, whose answers are JSON, the status tools, and `history`
+and `doc_drift`, which read git and the files rather than the index, are
+left as they are.
 
 `lynx brief` writes a short map of a codebase into the file its agents
 already read (`--write CLAUDE.md` or `AGENTS.md`), between two markers

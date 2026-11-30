@@ -349,6 +349,9 @@ class CodebaseBackend(SourceBackend):
                 # one timer that looks whether it is over.
                 self._deferred: dict = {}
                 self._deferred_timer = None
+                # Files put off by a build, now being indexed: out of
+                # `_deferred` and in no `_pending`, still not in the index.
+                self._flushing = 0
                 # Set by stop_watcher before the observer stops: joining it can
                 # take longer than a timer's wait, and a timer firing meanwhile
                 # must write nothing.
@@ -405,16 +408,21 @@ class CodebaseBackend(SourceBackend):
                         return
                     if not getattr(rag, "building", False):
                         deferred, self._deferred = self._deferred, {}
+                        self._flushing += len(deferred)
                     else:
                         deferred = None
                 if deferred is None:
                     self._defer(None, "")
                     return
                 for path, action in deferred.items():
-                    with self._lock:
-                        newer = path in self._pending     # changed again since: its timer goes on
-                    if not newer:
-                        self._flush(path, action)
+                    try:
+                        with self._lock:
+                            newer = path in self._pending     # changed again since: its timer goes on
+                        if not newer:
+                            self._flush(path, action)
+                    finally:
+                        with self._lock:
+                            self._flushing -= 1
 
             def _flush(self, path: str, action: str):
                 try:
@@ -503,7 +511,19 @@ class CodebaseBackend(SourceBackend):
         if not getattr(self, "is_owner", False):
             return None
         h = getattr(self, "_handler", None)
-        pending = (len(getattr(h, "_pending", {}) or {}) + len(getattr(h, "_deferred", {}) or {})) if h else 0
+        pending = 0
+        if h is not None:
+            # Under the watcher's lock: a file moves between these while it
+            # waits, and read apart it would count twice or not at all.
+            lock = getattr(h, "_lock", None)
+            if lock is not None:
+                lock.acquire()
+            try:
+                pending = (len(getattr(h, "_pending", {}) or {}) + len(getattr(h, "_deferred", {}) or {})
+                           + int(getattr(h, "_flushing", 0) or 0))
+            finally:
+                if lock is not None:
+                    lock.release()
         rag = getattr(self, "rag", None)
         building = bool(getattr(rag, "building", False)) if rag is not None else False
         if not pending and not building:
