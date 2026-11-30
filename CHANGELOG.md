@@ -4,6 +4,15 @@
 
 ### Added
 
+What the tests reach, read from the call graph: every function in a test
+file is a start, and what it calls, up to four calls deep, is reached.
+`health` says how many of each hotspot's functions a test reaches and names
+the hotspots none reaches, and the Architecture page colours parts by the
+share of their functions no test reaches. No test is run, and it is said
+so wherever it shows: a call made through a framework, an HTTP route or a
+subprocess is not in the graph. On a private library tests reach 20,422 of
+99,925 functions this way, and one of its top 20 hotspots none.
+
 An answer says when the index is behind the files: while changed files
 wait to be indexed or a build runs, each tool's answer ends with one line
 naming the source and how many files, in the text and in the structured
