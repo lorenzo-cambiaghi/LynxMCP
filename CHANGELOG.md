@@ -1,5 +1,44 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+C# calls follow the compiler's binding in five more places. An extension
+method on a type outside the codebase is found from a receiver of that
+type: `m.Right()` on a `Matrix4x4 m` reaches the codebase's `Right(this in
+Matrix4x4 m)` when its namespace is visible from the file, while a generic
+`Schedule<T>(this T job)` is no extension of a type named `T`. A `var` set
+from a method of its own type (`var place = PlaceOf(..)`) takes that
+method's return type, unless overloads return different ones or the method
+returns a type parameter. A type nested in another one is seen by its
+simple name only from inside its outer types and their bases, or where
+`using static` or an alias brings it in. `ProbeFile.Crc32C.Of()` looks for
+`Crc32C` inside `ProbeFile`, and `Map.Definitions.Layer()`, with `Map` a
+property, still finds `Definitions` by its name. A class's member wins over
+the one of an interface it implements: with both at the same depth the
+choice depended on the order of a set, and changed from one process to the
+next.
+
+On a private C# library of 1.4 million lines the call edges went from
+154,798 to 160,000, with 5,392 new and 190 dropped. All 190 dropped edges
+were read, and all were wrong: LINQ, `List` and Avalonia methods tied to a
+namesake in the codebase, a `Session` or a `Rig` nested in another test
+class taken for the one a `using` brings, and qualified calls tied to a
+namesake in another namespace. A sample of 42 new edges held one wrong
+group, the generic `Schedule`, fixed before the count. Two true edges were
+lost, an extension of Avalonia's `Control` called on a `Panel`: the graph
+holds no hierarchy of the types outside the codebase (a known gap, pinned
+in `tests/test_known_gaps.py` as T10).
+
+The SOLID audit reports no finding for an override that keeps its base's
+promise when the base lives outside the audited package: refusing with
+NotSupported what the base already refuses, or leaving empty what the base
+leaves abstract. Over the 202 packages of the same library the findings
+went from 609 to 607. The two that went were false alarms: an extension
+class reported as used by nothing, and a write-only scene format whose
+`Make` refuses as its base does.
+
 ## 1.13.0 - 2026-11-27
 
 ### Added
