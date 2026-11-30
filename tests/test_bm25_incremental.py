@@ -362,3 +362,103 @@ def test_a_search_during_the_warm_up_waits_for_it_instead_of_loading_twice():
 
     assert collection.gets == 1
     assert len(rag._bm25_docs) == 10
+
+
+# The server's warm-up of the lexical index steps aside while a measurement
+# runs (LYNX_PAUSE_FILE). On a large library it took minutes at startup, and
+# only the embeddings and the graph build used to wait. A search never waits:
+# it loads the index itself, as it would without the warm-up.
+def _warm(rag):
+    from types import SimpleNamespace
+    from lynx.source_manager import SourceManager
+    manager = SimpleNamespace(backends={"code": SimpleNamespace(name="code", rag=rag)})
+    # daemon: a warm-up a failed assertion leaves waiting must not hold up pytest
+    th = threading.Thread(target=SourceManager.warm_up, args=(manager,), daemon=True)
+    th.start()
+    return th
+
+
+def test_the_warm_up_waits_for_a_measurement_and_a_search_loads_meanwhile(tmp_path, monkeypatch):
+    import time as _time
+    from lynx import pause
+    rag = _new_rag(_many(10))
+    rag.search_mode = "hybrid"
+    collection = rag.vector_store._collection
+    flag = tmp_path / "measuring.txt"
+    flag.write_text("x", encoding="utf-8")
+    monkeypatch.setenv("LYNX_PAUSE_FILE", str(flag))
+    monkeypatch.setattr(pause, "PAUSE_POLL_SECONDS", 0.02)
+    checks = []
+    real_check = pause.check_paused
+    monkeypatch.setattr(pause, "check_paused", lambda: (checks.append(1), real_check())[1])
+    warm = _warm(rag)
+    _time.sleep(0.2)
+    try:
+        assert collection.gets == 0, "the warm-up read the store during the measurement"
+        assert not checks, "the warm-up tried and tried again instead of waiting"
+        search = threading.Thread(target=rag._ensure_bm25)
+        search.start()
+        search.join(timeout=5)
+        assert not search.is_alive() and len(rag._bm25_docs) == 10, "the search waited"
+    finally:
+        flag.unlink()
+        warm.join(timeout=5)
+    assert not warm.is_alive() and collection.gets == 1, "the warm-up loaded again what was loaded"
+
+
+@pytest.mark.parametrize("when", ["reading", "tokenizing", "building"])
+def test_a_measurement_starting_during_the_warm_up_load_gives_the_lock_back(when, tmp_path, monkeypatch):
+    import time as _time
+    from lynx import pause, rag_manager
+    rag = _new_rag(_many(10))
+    rag.search_mode = "hybrid"
+    collection = rag.vector_store._collection
+    flag = tmp_path / "measuring.txt"
+    monkeypatch.setenv("LYNX_PAUSE_FILE", str(flag))
+    monkeypatch.setattr(pause, "PAUSE_POLL_SECONDS", 0.02)
+
+    def measure():
+        flag.write_text("x", encoding="utf-8")      # a turn starts in the middle of the load
+
+    plain_get, plain_corpus = collection.get, rag_manager.lexical_corpus
+    if when == "building":
+        def corpus_then_measure(*a, **k):
+            out = plain_corpus(*a, **k)
+            measure()
+            return out
+        monkeypatch.setattr(rag_manager, "lexical_corpus", corpus_then_measure)
+    else:
+        if when == "reading":
+            monkeypatch.setattr(rag_manager, "_READ_PAGE_ROWS", 4)     # three pages
+
+        def get_then_measure(*a, **k):
+            out = plain_get(*a, **k)
+            measure()
+            return out
+        collection.get = get_then_measure
+    warm = _warm(rag)
+    for _ in range(100):
+        if flag.exists():
+            break
+        _time.sleep(0.02)
+    _time.sleep(0.2)
+    try:
+        assert rag._bm25_okapi is None, "the load went on through the measurement"
+        assert rag._bm25_error is None, "giving way was taken for a failure"
+        if when != "building":
+            assert not rag._bm25_docs, "a half-loaded corpus"
+        if when == "reading":
+            assert collection.gets == 1, "it read the other pages through the measurement"
+        collection.get = plain_get
+        monkeypatch.setattr(rag_manager, "lexical_corpus", plain_corpus)
+        search = threading.Thread(target=rag._ensure_bm25)
+        search.start()
+        search.join(timeout=5)
+        assert not search.is_alive() and rag._bm25_okapi is not None, "the warm-up kept the lock"
+    finally:
+        collection.get = plain_get          # or the warm-up, starting again, measures again
+        monkeypatch.setattr(rag_manager, "lexical_corpus", plain_corpus)
+        if flag.exists():
+            flag.unlink()
+        warm.join(timeout=5)
+    assert not warm.is_alive()

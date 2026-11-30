@@ -31,6 +31,20 @@ def pausable():
         _pausable.on = before
 
 
+class Paused(Exception):
+    """Raised by `check_paused`: a step that holds what others wait for (the
+    lexical index a search needs) gives it up while a measurement runs, and
+    starts again once it is over."""
+
+
+def check_paused() -> None:
+    """Raise `Paused` while the file LYNX_PAUSE_FILE names exists. For a step
+    that cannot wait where it is; it is passed only by those that may stop."""
+    path = os.environ.get("LYNX_PAUSE_FILE", "").strip()
+    if path and os.path.exists(path):
+        raise Paused(path)
+
+
 def wait_while_paused(tag: str = "rag") -> None:
     path = os.environ.get("LYNX_PAUSE_FILE", "").strip()
     if not path or not getattr(_pausable, "on", False) or not os.path.exists(path):

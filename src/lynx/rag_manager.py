@@ -53,6 +53,7 @@ from llama_index.vector_stores.chroma import ChromaVectorStore
 from llama_index.core import StorageContext
 from llama_index.core import Settings
 from .embeddings import OnnxEmbedding, pausable, wait_while_paused
+from .pause import Paused
 from rank_bm25 import BM25Okapi
 from pathlib import Path
 import json
@@ -102,13 +103,14 @@ def _tokenize_code(text: str) -> list:
 _READ_PAGE_ROWS = 5000
 
 
-def read_collection_rows(collection, include=("documents", "metadatas")) -> dict:
+def read_collection_rows(collection, include=("documents", "metadatas"), check=None) -> dict:
     """Every row of a ChromaDB collection as {id: (document, metadata)}.
 
     Read a page at a time. The page shrinks when a build of SQLite with a
     lower variable limit still refuses it, and the whole read starts over when
     the collection changed under it (offsets shift when another process writes
     meanwhile), up to three times. Raises when it cannot read at all.
+    `check()` is called before each page (see lynx/pause.py).
     """
     page = _READ_PAGE_ROWS
     rows: dict = {}
@@ -117,6 +119,8 @@ def read_collection_rows(collection, include=("documents", "metadatas")) -> dict
         rows = {}
         offset = 0
         while True:
+            if check is not None:
+                check()
             try:
                 data = collection.get(limit=page, offset=offset, include=list(include))
             except Exception as e:
@@ -148,11 +152,14 @@ def lexical_tokens(content: str, file_path: str, symbol_name: str) -> list:
     return _tokenize_code(content or "") + _tokenize_code(named)
 
 
-def lexical_corpus(rows: dict) -> tuple:
-    """Tokenized BM25 documents and the display metadata, keyed by chunk id."""
+def lexical_corpus(rows: dict, check=None) -> tuple:
+    """Tokenized BM25 documents and the display metadata, keyed by chunk id.
+    `check()` is called every 2,000 chunks (see lynx/pause.py)."""
     docs: dict = {}
     meta: dict = {}
-    for cid, (content, m) in rows.items():
+    for i, (cid, (content, m)) in enumerate(rows.items()):
+        if check is not None and i % 2000 == 0:
+            check()
         docs[cid] = lexical_tokens(content or "", m.get("file_path", ""), m.get("symbol_name", ""))
         meta[cid] = {
             "file": m.get("file_name", "unknown"),
@@ -1842,7 +1849,7 @@ class CodebaseRAG:
             for r in results
         ]
 
-    def _ensure_bm25(self):
+    def _ensure_bm25(self, check=None):
         """Ensure the BM25Okapi index is current.
 
         Two regimes, both lazy (only runs when a sparse/hybrid search needs it):
@@ -1857,6 +1864,11 @@ class CodebaseRAG:
         the whole BM25 index, so the next search re-read the entire collection
         from ChromaDB and re-ran the (regex-heavy) code tokenizer over every
         chunk. Now an edit only re-tokenizes the chunks of the edited file.
+
+        `check`, from the server's warm-up only: called between the steps of
+        the load, it raises to give the lock back while a measurement runs
+        (lynx/pause.py); the corpus is swapped in whole, so nothing is left
+        half-loaded.
         """
         if self._bm25_okapi is not None:
             return
@@ -1869,13 +1881,15 @@ class CodebaseRAG:
             if not self._bm25_docs:
                 if self._bm25_error and time.monotonic() < self._bm25_retry_at:
                     return    # failed a moment ago: do not pay the read per query
-                self._bm25_load_from_store()
+                self._bm25_load_from_store(check)
+            if check is not None:
+                check()
             self._bm25_build_okapi()
 
     # A failed load is retried after this long, or as soon as the index changes.
     _BM25_RETRY_SEC = 300.0
 
-    def _bm25_load_from_store(self):
+    def _bm25_load_from_store(self, check=None):
         """Cold-load the tokenized corpus from ChromaDB into the cache.
 
         A failure is remembered rather than only logged: until it clears,
@@ -1883,9 +1897,11 @@ class CodebaseRAG:
         results are dense-only, and no query pays for another full read.
         """
         try:
-            rows = read_collection_rows(self.vector_store._collection)
+            rows = read_collection_rows(self.vector_store._collection, check=check)
             if not rows and self._collection_count():
                 raise RuntimeError("the store returned no chunks although it holds some")
+        except Paused:
+            raise                   # not a failure: the load starts again later
         except Exception as e:
             log(f"[bm25] could not read ChromaDB collection: {e}")
             self._bm25_docs = {}
@@ -1896,7 +1912,7 @@ class CodebaseRAG:
         # Built aside and swapped in at the end: a search on another thread
         # then sees either the old corpus or the new one, never one being
         # filled in.
-        self._bm25_docs, self._bm25_meta = lexical_corpus(rows)
+        self._bm25_docs, self._bm25_meta = lexical_corpus(rows, check)
         self._bm25_error = None
 
     def lexical_unavailable(self):

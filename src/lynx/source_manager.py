@@ -382,15 +382,29 @@ class SourceManager:
     def warm_up(self) -> None:
         """Load the lexical index of every source that searches with it, so
         the first search of a session does not pay for it: reading and
-        tokenizing 53,000 chunks takes about 8 seconds."""
+        tokenizing 53,000 chunks takes about 8 seconds, minutes on a large
+        library. It steps aside while a measurement runs (LYNX_PAUSE_FILE):
+        it waits before it takes the load, and a measurement that starts
+        during the load makes it give the load up and start again after. A
+        search meanwhile loads the index itself, as it would without it."""
+        from .pause import Paused, check_paused, pausable, wait_while_paused
         for backend in self.backends.values():
             rag = getattr(backend, "rag", None)
-            if rag is not None and getattr(rag, "search_mode", "dense") != "dense":
+            if rag is None or getattr(rag, "search_mode", "dense") == "dense":
+                continue
+            while True:
+                with pausable():
+                    wait_while_paused(tag="manager")
                 try:
-                    rag._ensure_bm25()
+                    rag._ensure_bm25(check=check_paused)
+                except Paused:
+                    print(f"[manager] the lexical index of {backend.name!r} waits for the "
+                          f"measurement and loads again after it", file=sys.stderr)
+                    continue
                 except Exception as e:
                     print(f"[manager] could not load the lexical index of "
                           f"{backend.name!r}: {e}", file=sys.stderr)
+                break
 
     def close(self) -> None:
         """Stop the watchers and hand back every index this process owns.

@@ -148,7 +148,11 @@ the machine. A build now waits before it takes the graph, which stays whole
 meanwhile, and between two files; a full rebuild waits inside its
 resolution too, while an incremental one does not, so the graph never
 spends a turn without its cross-file edges. A watcher's update waits
-before it takes the graph.
+before it takes the graph. The server's warm-up of the lexical index at
+startup, minutes on a large library, waits too: before it starts, and a
+measurement that begins during the load makes it give the load up and
+start again after, so the searches waiting for that index are never held
+for a turn. A search meanwhile loads the index itself, as it always did.
 
 `repo_overview` leaves out what the source's ignore rules leave out of its
 index. It used to scan the whole folder: on this repository the benchmark
