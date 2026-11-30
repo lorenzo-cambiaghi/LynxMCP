@@ -1,0 +1,110 @@
+"""The architecture map page and its JSON (see lynx/graph/architecture.py).
+
+The page draws in the browser what these endpoints return: a view (the
+children of one folder, laid out), the references behind one edge, the
+details of one node, and a search over the folders and files.
+
+The rolled-up graph is kept per source and rebuilt only when the graph has
+changed: on a 1.4-million-line library rolling it up takes seconds, and a
+view of it then takes a fraction of one.
+"""
+from __future__ import annotations
+
+import threading
+from typing import Optional
+
+from fastapi import HTTPException, Query, Request
+from fastapi.responses import HTMLResponse
+
+from .app import _get_manager
+
+_LOCK = threading.Lock()
+
+
+def _graph_sources(mgr) -> list:
+    return sorted(name for name, b in mgr.backends.items() if getattr(b, "graph", None) is not None)
+
+
+def _rollup(app, source: Optional[str]):
+    """The graph of `source` and its roll-up, built again only when the
+    graph has changed since the last one."""
+    from ...graph.architecture import Rollup
+    mgr = _get_manager(app)
+    if mgr is None:
+        raise HTTPException(status_code=503, detail=app.state.manager_error or "manager not initialized")
+    names = _graph_sources(mgr)
+    if not source:
+        if not names:
+            raise HTTPException(status_code=404, detail="no source has the code graph")
+        source = names[0]
+    if source not in names:
+        raise HTTPException(status_code=404, detail=f"source {source!r} has no code graph")
+    backend = mgr.get(source)
+    layer = backend.graph
+    G = layer.graph
+    meta = getattr(layer, "_metadata", None) or {}
+    key = (id(G), G.number_of_nodes(), G.number_of_edges(), meta.get("last_update"))
+    cache = app.state.__dict__.setdefault("architecture", {})
+    with _LOCK:
+        hit = cache.get(source)
+        if hit is not None and hit[0] == key:
+            return source, G, hit[1]
+        for attempt in range(3):
+            try:
+                roll = Rollup(G, backend.source_config["path"])
+                break
+            except RuntimeError:  # the watcher changed the graph while it was read
+                if attempt == 2:
+                    raise HTTPException(status_code=503, detail="the graph is being updated; try again")
+        cache[source] = (key, roll)
+    return source, G, roll
+
+
+def register(app) -> None:
+
+    @app.get("/architecture", response_class=HTMLResponse)
+    def architecture_page(request: Request, source: str = "", path: str = "", focus: str = ""):
+        mgr = _get_manager(app)
+        names = _graph_sources(mgr) if mgr is not None else []
+        return app.state.templates.TemplateResponse(
+            request, "architecture.html",
+            {
+                "graph_sources": names,
+                "selected_source": source if source in names else (names[0] if names else ""),
+                "start_path": path,
+                "start_focus": focus,
+                "manager_error": app.state.manager_error,
+                "config_path": str(app.state.config_path) if app.state.config_path else None,
+            },
+        )
+
+    @app.get("/api/architecture/view")
+    def architecture_view(source: Optional[str] = Query(None), path: str = Query("")):
+        source, _, roll = _rollup(app, source)
+        try:
+            out = roll.view(path)
+        except KeyError:
+            raise HTTPException(status_code=404, detail=f"no folder {path!r} in {source}")
+        out["source"] = source
+        return out
+
+    @app.get("/api/architecture/edge")
+    def architecture_edge(a: str, b: str, source: Optional[str] = Query(None),
+                          limit: int = Query(200, ge=1, le=1000)):
+        source, G, roll = _rollup(app, source)
+        try:
+            return roll.evidence(G, a, b, limit=limit)
+        except KeyError as e:
+            raise HTTPException(status_code=404, detail=f"no node {e.args[0]!r} in {source}")
+
+    @app.get("/api/architecture/node")
+    def architecture_node(id: str, source: Optional[str] = Query(None)):
+        source, G, roll = _rollup(app, source)
+        if id not in roll.tree:
+            raise HTTPException(status_code=404, detail=f"no node {id!r} in {source}")
+        return roll.details(G, id)
+
+    @app.get("/api/architecture/search")
+    def architecture_search(q: str = "", source: Optional[str] = Query(None)):
+        source, _, roll = _rollup(app, source)
+        return {"hits": roll.search(q)}

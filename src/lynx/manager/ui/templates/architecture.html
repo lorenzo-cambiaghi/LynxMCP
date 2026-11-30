@@ -1,0 +1,122 @@
+{% extends "base.html" %}
+{% block title %}Architecture · LynxManager{% endblock %}
+{% block main_class %}flex-1 min-w-0 px-6 py-5 flex flex-col h-screen{% endblock %}
+
+{% block content %}
+<style>
+  #arch-svg { cursor: grab; touch-action: none; }
+  #arch-svg.panning { cursor: grabbing; }
+  .node { cursor: pointer; }
+  .node .box { fill: #fff; stroke: #cbd5e1; stroke-width: 1.2; }
+  .node .stack { fill: #f8fafc; stroke: #cbd5e1; stroke-width: 1; }
+  .node.k-file .box { fill: #f8fafc; stroke: #e2e8f0; }
+  .node.ctx .box { fill: #f1f5f9; stroke: #94a3b8; stroke-dasharray: 4 3; }
+  .node.cyc .box { stroke: #f87171; }
+  .node:hover .box { stroke: #64748b; }
+  .node.sel .box { stroke: #f97316; stroke-width: 2.2; }
+  .node .t { font: 600 13px ui-sans-serif, system-ui, "Segoe UI", sans-serif; fill: #0f172a; }
+  .node.ctx .t { fill: #475569; }
+  .node .s { font: 11px ui-sans-serif, system-ui, "Segoe UI", sans-serif; fill: #64748b; }
+  .node .cycdot { fill: #ef4444; }
+  .node .open rect { fill: transparent; }
+  .node .open path { stroke: #94a3b8; }
+  .node .open:hover rect { fill: #fff7ed; }
+  .node .open:hover path { stroke: #c2410c; }
+  .edge { fill: none; stroke: #94a3b8; opacity: .55; }
+  .edge.ctx { stroke: #cbd5e1; stroke-dasharray: 5 4; opacity: .8; }
+  .edge.back { stroke: #ef4444; opacity: .85; }
+  .edge.hit { stroke: transparent; opacity: 1; cursor: pointer; }
+  .focus .node.dim { opacity: .22; }
+  .focus .edge:not(.lit):not(.hit) { opacity: .07; }
+  .edge.lit { stroke: #64748b; opacity: .75; }
+  .elab { font: 600 11px ui-sans-serif, system-ui, sans-serif; fill: #475569; }
+  .elab.back { fill: #dc2626; }
+  .edge.back.lit { stroke: #dc2626; }
+  .edge.sel { stroke: #f97316; opacity: 1; }
+  .colcap { font: 600 10.5px ui-sans-serif, system-ui, sans-serif; fill: #94a3b8; letter-spacing: .04em; text-transform: uppercase; }
+  .chip[aria-pressed="false"] { background: #fff; color: #94a3b8; border-color: #e2e8f0; text-decoration: line-through; }
+  .chip[aria-pressed="true"] { background: #f1f5f9; color: #0f172a; border-color: #cbd5e1; }
+  .seg { color: #64748b; background: #fff; }
+  .seg:hover { background: #f8fafc; }
+  .seg[aria-pressed="true"] { background: #fff7ed; color: #c2410c; }
+  #arch-mini { position: absolute; right: 10px; bottom: 10px; width: 180px; height: 120px; background: rgba(255,255,255,.92);
+               border: 1px solid #e2e8f0; border-radius: 8px; cursor: pointer; }
+  #arch-mini .mn { fill: #cbd5e1; }
+  #arch-mini .mn.cyc { fill: #fca5a5; }
+  #arch-mini .vp { fill: rgba(249,115,22,.08); stroke: #f97316; stroke-width: 1.2; }
+  #arch-panel h3 { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .05em; color: #94a3b8; margin: 14px 0 6px; }
+  #arch-panel .row { display: flex; justify-content: space-between; gap: 8px; padding: 3px 6px; border-radius: 6px; cursor: pointer; }
+  #arch-panel .row:hover { background: #f1f5f9; }
+  #arch-panel .ref { padding: 4px 0; border-bottom: 1px solid #f1f5f9; }
+</style>
+
+<div class="flex flex-wrap items-end justify-between gap-3 mb-3">
+  <div>
+    <h1 class="text-2xl font-bold text-slate-900 tracking-tight">Architecture</h1>
+    <p class="text-sm text-slate-500 mt-0.5">
+      Folders and the code that links them. Each one depends on what stands to its right; a red link runs against that flow and closes a cycle.
+    </p>
+  </div>
+  {% if graph_sources %}
+  <div class="flex items-center gap-2">
+    {% if graph_sources|length > 1 %}
+    <select id="arch-source" class="text-sm border border-slate-300 rounded-lg px-2 py-1.5 bg-white" title="Source">
+      {% for s in graph_sources %}<option value="{{ s }}" {{ 'selected' if s == selected_source else '' }}>{{ s }}</option>{% endfor %}
+    </select>
+    {% endif %}
+    <div class="relative">
+      <input id="arch-search" type="search" autocomplete="off" placeholder="Find a folder or file"
+             class="w-72 text-sm border border-slate-300 rounded-lg px-3 py-1.5 bg-white focus:outline-none focus:ring-2 focus:ring-orange-200">
+      <div id="arch-hits" class="hidden absolute right-0 mt-1 w-96 max-h-96 overflow-y-auto bg-white border border-slate-200 rounded-lg shadow-lg z-20 text-sm"></div>
+    </div>
+  </div>
+  {% endif %}
+</div>
+
+{% if not graph_sources %}
+  <div class="p-8 bg-white border border-dashed border-slate-300 rounded-xl text-center text-slate-500 text-sm">
+    No source has the code graph. Turn it on for a codebase source (<code>"graph": {"enabled": true}</code>) and build it.
+  </div>
+{% else %}
+<div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+  <nav id="arch-crumbs" class="flex items-center gap-1 text-sm min-w-0 flex-wrap"></nav>
+  <div class="flex items-center gap-1.5">
+    <span class="text-xs text-slate-400 mr-1">Links by</span>
+    <button type="button" class="chip text-xs border rounded-full px-2.5 py-0.5" data-rel="calls" aria-pressed="true" title="Calls from one to the other">Calls</button>
+    <button type="button" class="chip text-xs border rounded-full px-2.5 py-0.5" data-rel="uses_type" aria-pressed="true" title="Types named: fields, parameters, new, generic arguments">Types</button>
+    <button type="button" class="chip text-xs border rounded-full px-2.5 py-0.5" data-rel="inherits" aria-pressed="true" title="Base classes and interfaces">Inheritance</button>
+    <button type="button" class="chip text-xs border rounded-full px-2.5 py-0.5" data-rel="imports" aria-pressed="true" title="Imports of a file">Imports</button>
+    <span class="w-px h-5 bg-slate-200 mx-1"></span>
+    <span class="text-xs text-slate-400 mr-1">Lines</span>
+    <div id="arch-lines" class="flex text-xs border border-slate-200 rounded-lg overflow-hidden">
+      <button type="button" data-lines="red" class="seg px-2.5 py-1" title="Only the links that close a cycle, and those of the part under the pointer">Cycles</button>
+      <button type="button" data-lines="main" class="seg px-2.5 py-1 border-l border-slate-200" title="The links no longer path already implies, and the red ones">Main</button>
+      <button type="button" data-lines="all" class="seg px-2.5 py-1 border-l border-slate-200" title="Every link">All</button>
+    </div>
+    <button type="button" id="arch-fit" class="border border-slate-200 rounded-lg p-1.5 text-slate-600 hover:bg-slate-50" title="Fit the map to the window">
+      <svg viewBox="0 0 24 24" class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg>
+    </button>
+  </div>
+</div>
+
+<div class="flex gap-3 flex-1 min-h-0 pb-1">
+  <div id="arch-canvas" class="relative flex-1 min-w-0 bg-white border border-slate-200 rounded-xl overflow-hidden">
+    <svg id="arch-svg" class="w-full h-full block"></svg>
+    <svg id="arch-mini" class="hidden"><title>The whole map: click to move there</title></svg>
+    <div id="arch-status" class="absolute inset-0 flex items-center justify-center text-sm text-slate-500 bg-white/70">Loading the map…</div>
+    <div class="absolute left-3 bottom-2 flex items-center gap-3 text-[11px] text-slate-500 bg-white/85 rounded px-2 py-1 pointer-events-none">
+      <span class="flex items-center gap-1"><svg width="22" height="6"><path d="M1 3h18" stroke="#94a3b8" stroke-width="2"/></svg>depends on</span>
+      <span class="flex items-center gap-1"><svg width="22" height="6"><path d="M1 3h18" stroke="#ef4444" stroke-width="2"/></svg>against the flow</span>
+      <span class="flex items-center gap-1"><svg width="14" height="10"><rect x="1" y="1" width="12" height="8" rx="2" fill="#f1f5f9" stroke="#94a3b8" stroke-dasharray="3 2"/></svg>outside this folder</span>
+      <span class="flex items-center gap-1"><svg width="8" height="8"><circle cx="4" cy="4" r="3.5" fill="#ef4444"/></svg>in a cycle</span>
+    </div>
+  </div>
+  <aside id="arch-panel" class="w-80 shrink-0 bg-white border border-slate-200 rounded-xl overflow-y-auto p-4 text-sm text-slate-700"></aside>
+</div>
+{% endif %}
+
+<script>
+  window.LYNX_ARCH = {{ {"source": selected_source, "path": start_path, "focus": start_focus} | tojson }};
+</script>
+<script src="{{ request.url_for('static', path='architecture.js') }}"></script>
+{% endblock %}

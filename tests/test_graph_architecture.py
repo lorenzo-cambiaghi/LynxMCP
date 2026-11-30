@@ -1,0 +1,227 @@
+"""The architecture map (lynx/graph/architecture.py): the graph rolled up to
+folders, laid out by the direction of its dependencies."""
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import networkx as nx
+import pytest
+
+from lynx.graph import architecture as arch
+
+REPO = Path(__file__).resolve().parents[1]
+
+
+def _graph(root: Path, symbols: dict, refs: list) -> nx.DiGraph:
+    """A graph as the builder makes it: a file node per file, a function
+    node per symbol (`file:name`), and `refs` as (from, to, relation) or
+    (from, to, relation, confidence)."""
+    G = nx.DiGraph()
+    for rel, names in symbols.items():
+        path = os.path.normpath(str(root / rel))
+        G.add_node(f"F:{rel}", label=Path(rel).stem, kind="file", file=path, start_line=1, end_line=40)
+        for i, name in enumerate(names):
+            kind = "class" if name[:1].isupper() else "function"
+            G.add_node(f"{rel}:{name}", label=name, kind=kind, file=path, start_line=10 + i, end_line=12 + i)
+    for ref in refs:
+        a, b, rel = ref[:3]
+        data = {"relation": rel, "confidence": ref[3] if len(ref) > 3 else "resolved"}
+        if rel == "calls":
+            data["from_line"] = G.nodes[a]["start_line"] + 1
+        G.add_edge(a, b, **data)
+    return G
+
+
+LAYERS = {
+    "app/main.py": ["main"],
+    "core/engine.py": ["run", "stop"],
+    "core/more.py": ["helper"],
+    "util/text.py": ["clean"],
+}
+LAYER_REFS = [
+    ("app/main.py:main", "core/engine.py:run", "calls"),
+    ("app/main.py:main", "util/text.py:clean", "calls"),
+    ("core/engine.py:run", "util/text.py:clean", "calls"),
+    ("core/engine.py:run", "core/more.py:helper", "calls"),
+]
+
+
+def test_dependents_stand_left_of_what_they_use_and_implied_edges_wait(tmp_path):
+    view = arch.Rollup(_graph(tmp_path, LAYERS, LAYER_REFS), tmp_path).view("")
+    col = {n["id"]: n["col"] for n in view["nodes"]}
+    assert col["app"] < col["core"] < col["util"], col
+    edges = {(e["a"], e["b"]): e for e in view["edges"]}
+    assert set(edges) == {("app", "core"), ("app", "util"), ("core", "util")}
+    assert edges[("app", "core")]["skel"] and edges[("core", "util")]["skel"]
+    assert not edges[("app", "util")]["skel"], "app->util is implied by app->core->util"
+    assert not any(e["back"] for e in view["edges"]) and view["cycles"] == []
+
+
+def test_a_cycle_is_cut_where_the_least_weight_points_back(tmp_path):
+    symbols = {"core/engine.py": ["run", "stop", "pause"], "util/text.py": ["clean", "warn"]}
+    refs = [(f"core/engine.py:{f}", "util/text.py:clean", "calls") for f in ("run", "stop", "pause")]
+    refs.append(("util/text.py:warn", "core/engine.py:stop", "calls"))
+    view = arch.Rollup(_graph(tmp_path, symbols, refs), tmp_path).view("")
+    assert view["cycles"] == [{"members": ["core", "util"], "cut": [{"a": "util", "b": "core", "n": 1}]}]
+    edges = {(e["a"], e["b"]): e for e in view["edges"]}
+    assert edges[("util", "core")]["back"] and not edges[("core", "util")]["back"]
+    col = {n["id"]: n["col"] for n in view["nodes"]}
+    assert col["core"] < col["util"], "the heavier direction keeps the flow"
+    assert {n["id"]: n.get("cycle") for n in view["nodes"]} == {"core": 0, "util": 0}
+
+
+def test_inside_a_folder_the_code_around_it_is_context_at_its_sides(tmp_path):
+    view = arch.Rollup(_graph(tmp_path, LAYERS, LAYER_REFS), tmp_path).view("core")
+    by_id = {n["id"]: n for n in view["nodes"]}
+    assert by_id["app"]["side"] == "in" and by_id["util"]["side"] == "out"
+    assert by_id["app"]["col"] < by_id["core/engine.py"]["col"] < by_id["util"]["col"]
+    assert {(e["a"], e["b"]) for e in view["edges"]} == {
+        ("app", "core/engine.py"), ("core/engine.py", "core/more.py"), ("core/engine.py", "util")}
+    assert [c["id"] for c in view["crumbs"]] == ["", "core"]
+
+
+def test_a_folder_with_many_children_groups_them_by_dotted_name(tmp_path, monkeypatch):
+    monkeypatch.setattr(arch, "MAX_CHILDREN", 3)
+    names = ["X.Net", "X.Net.Core", "X.Net.Relay", "X.Fleet", "X.Fleet.Site", "X.Audio"]
+    roll = arch.Rollup(_graph(tmp_path, {f"src/{n}/a.py": ["f"] for n in names}, []), tmp_path)
+    view = roll.view("")
+    assert view["id"] == "src", "a root whose only child is src opens on src"
+    shown = sorted((n["label"], n["kind"]) for n in view["nodes"])
+    assert shown == [("Audio", "folder"), ("Fleet", "group"), ("Net", "group")]
+    net = next(n["id"] for n in view["nodes"] if n["label"] == "Net")
+    assert sorted(n["label"] for n in roll.view(net)["nodes"]) == ["Net", "Net.Core", "Net.Relay"]
+    assert roll.place("src/X.Net.Relay") == {"view": net, "focus": "src/X.Net.Relay"}
+
+
+def test_an_edge_shows_the_references_behind_it(tmp_path):
+    G = _graph(tmp_path, LAYERS, LAYER_REFS)
+    ev = arch.Rollup(G, tmp_path).evidence(G, "app", "util")
+    assert ev["total"] == 1 and ev["counts"]["calls"] == 1
+    assert ev["refs"] == [{"rel": "calls", "from": "main", "to": "clean", "file": "app/main.py", "line": 11,
+                           "to_file": "util/text.py", "to_line": 10}]
+
+
+def test_an_edge_guessed_by_name_is_left_out_and_counted(tmp_path):
+    refs = [("app/main.py:main", "core/engine.py:run", "calls", "ambiguous")]
+    view = arch.Rollup(_graph(tmp_path, LAYERS, refs), tmp_path).view("")
+    assert view["edges"] == [] and view["guessed"] == 1
+
+
+def test_a_real_graph_rolls_up_to_its_folders(tmp_path):
+    code = tmp_path / "code"
+    files = {
+        "app/main.py": "from core.engine import run\n\ndef main():\n    run()\n",
+        "core/engine.py": "from util.text import clean\n\ndef run():\n    clean('x')\n",
+        "util/text.py": "def clean(s):\n    return s\n",
+    }
+    for rel, text in files.items():
+        (code / rel).parent.mkdir(parents=True, exist_ok=True)
+        (code / rel).write_text(text, encoding="utf-8")
+    from lynx.graph import GraphLayer
+    layer = GraphLayer(storage_dir=tmp_path / "graph", codebase_path=code, supported_extensions=[".py"])
+    layer.rebuild(force=True)
+    view = arch.Rollup(layer.graph, code).view("")
+    col = {n["id"]: n["col"] for n in view["nodes"]}
+    assert col["app"] < col["core"] < col["util"], (col, view["edges"])
+    w = {(e["a"], e["b"]): dict(zip(view["relations"], e["w"])) for e in view["edges"]}
+    assert w[("app", "core")]["calls"] >= 1 and w[("app", "core")]["imports"] >= 1, w
+
+
+_SEEDED = """
+import json, sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from test_graph_architecture import _graph
+from lynx.graph import architecture as arch
+root = Path(sys.argv[2])
+names = ["a", "b", "c", "d", "e", "f"]
+leaves = ["p", "q", "r", "s"]  # same neighbour, same height: ties to break
+symbols = {f"{n}/m.py": ["f", "g"] for n in names + leaves}
+refs = [(f"{a}/m.py:f", f"{b}/m.py:g", "calls") for a in names for b in names if a != b and (ord(a) + ord(b)) % 3]
+refs += [("a/m.py:f", f"{x}/m.py:g", "calls") for x in leaves]
+print(json.dumps(arch.Rollup(_graph(root, symbols, refs), root).view(""), sort_keys=True))
+"""
+
+
+def test_the_view_is_the_same_in_every_process(tmp_path):
+    outs = set()
+    for seed in ("0", "1", "2", "3"):
+        env = {**os.environ, "PYTHONHASHSEED": seed}
+        r = subprocess.run([sys.executable, "-c", _SEEDED, str(REPO / "tests"), str(tmp_path)],
+                           capture_output=True, text=True, env=env, cwd=REPO)
+        assert r.returncode == 0, r.stderr
+        outs.add(r.stdout)
+    assert len(outs) == 1
+    assert json.loads(outs.pop())["cycles"], "the graph of the check holds a cycle"
+
+
+# ----------------------------------------------------------------------
+# The page and its JSON in LynxManager
+# ----------------------------------------------------------------------
+
+
+@pytest.fixture
+def map_client(tmp_path):
+    from types import SimpleNamespace
+    from fastapi.testclient import TestClient
+    from lynx.graph import GraphLayer
+    from lynx.manager.ui.app import create_app
+    code = tmp_path / "code"
+    files = {
+        "app/main.py": "from core.engine import run\n\ndef main():\n    run()\n",
+        "core/engine.py": "from util.text import clean\n\nclass Engine:\n    pass\n\ndef run():\n    clean('x')\n",
+        "util/text.py": "def clean(s):\n    return s\n",
+    }
+    for rel, text in files.items():
+        (code / rel).parent.mkdir(parents=True, exist_ok=True)
+        (code / rel).write_text(text, encoding="utf-8")
+    layer = GraphLayer(storage_dir=tmp_path / "graph", codebase_path=code, supported_extensions=[".py"])
+    layer.rebuild(force=True)
+    backend = SimpleNamespace(graph=layer, source_config={"path": str(code)})
+    mgr = SimpleNamespace(backends={"code": backend, "docs": SimpleNamespace(graph=None)},
+                          get=lambda name: {"code": backend}[name],
+                          list_sources=lambda: [], config=SimpleNamespace(storage_path=str(tmp_path)))
+    app = create_app(None)
+    app.state.manager = mgr
+    return TestClient(app), app, layer
+
+
+def test_the_page_and_its_views_come_from_the_graph_source(map_client):
+    client, app, _ = map_client
+    page = client.get("/architecture")
+    assert page.status_code == 200 and 'id="arch-svg"' in page.text and '"source": "code"' in page.text
+    view = client.get("/api/architecture/view").json()
+    assert view["source"] == "code" and {n["id"] for n in view["nodes"]} == {"app", "core", "util"}
+    inner = client.get("/api/architecture/view", params={"path": "core"}).json()
+    assert {n["id"]: n.get("side") for n in inner["nodes"]} == {"core/engine.py": None, "app": "in", "util": "out"}
+    ev = client.get("/api/architecture/edge", params={"a": "app", "b": "core"}).json()
+    assert ev["counts"]["calls"] == 1 and ev["refs"][0]["file"] == "app/main.py"
+    node = client.get("/api/architecture/node", params={"id": "core/engine.py"}).json()
+    assert [d["label"] for d in node["defines"]] == ["Engine"]
+    hits = client.get("/api/architecture/search", params={"q": "engine"}).json()["hits"]
+    assert hits[0] == {"id": "core/engine.py", "label": "engine.py", "name": "engine.py", "kind": "file",
+                       "view": "core", "focus": "core/engine.py"}
+
+
+def test_a_wrong_folder_or_source_is_a_404(map_client):
+    client, _, _ = map_client
+    assert client.get("/api/architecture/view", params={"path": "nowhere"}).status_code == 404
+    assert client.get("/api/architecture/view", params={"source": "docs"}).status_code == 404
+    assert client.get("/api/architecture/edge", params={"a": "app", "b": "nowhere"}).status_code == 404
+
+
+def test_the_roll_up_is_kept_until_the_graph_changes(map_client, tmp_path):
+    client, app, layer = map_client
+    client.get("/api/architecture/view")
+    first = app.state.architecture["code"][1]
+    client.get("/api/architecture/view", params={"path": "core"})
+    assert app.state.architecture["code"][1] is first, "a second view rolled the graph up again"
+    (tmp_path / "code" / "util" / "more.py").write_text("def more():\n    return 1\n", encoding="utf-8")
+    layer.update_file(str(tmp_path / "code" / "util" / "more.py"))
+    view = client.get("/api/architecture/view", params={"path": "util"}).json()
+    assert app.state.architecture["code"][1] is not first
+    assert "util/more.py" in {n["id"] for n in view["nodes"]}

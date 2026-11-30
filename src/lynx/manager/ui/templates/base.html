@@ -146,6 +146,10 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
         <span>Playground</span>
       </a>
+      <a href="/architecture" class="nav-item" data-active="{{ 'true' if request.url.path == '/architecture' else 'false' }}">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="6" height="5" rx="1"/><rect x="2" y="15" width="6" height="5" rx="1"/><rect x="16" y="9.5" width="6" height="5" rx="1"/><path d="M8 6.5h3.5a1.5 1.5 0 0 1 1.5 1.5v8a1.5 1.5 0 0 1-1.5 1.5H8"/><path d="M13 12h3"/></svg>
+        <span>Architecture</span>
+      </a>
 
       <!-- Expert section: hidden in Simple mode, zero-compromise in Expert mode -->
       <div class="expert-only pt-4">
@@ -217,7 +221,7 @@
   </aside>
 
   <!-- Main content -->
-  <main class="flex-1 min-w-0 px-8 py-7 max-w-6xl">
+  <main class="{% block main_class %}flex-1 min-w-0 px-8 py-7 max-w-6xl{% endblock %}">
     <!-- On-demand update status banner (empty until user clicks Check for updates) -->
     <div id="global-update-slot" class="mb-4 empty:hidden"></div>
 
