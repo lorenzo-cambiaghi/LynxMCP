@@ -259,6 +259,64 @@ def _format_history(source: str, d: dict) -> str:
     return "\n".join(lines)
 
 
+def _format_change_risk(source: str, d: dict) -> str:
+    """Render a `change_risk` answer: what changed, what leans on it from
+    outside the change, what usually changes with it and is missing, the
+    tests that reach it, the bug history of its files, and its size."""
+    import datetime as _dt
+
+    def day(ts):
+        return _dt.datetime.fromtimestamp(ts, _dt.timezone.utc).strftime("%Y-%m-%d") if ts else "?"
+
+    files = d.get("files") or []
+    head = f"change_risk in {source!r} ({d.get('what')})"
+    if not files:
+        return f"{head}: nothing changed."
+    added = sum(f["added"] for f in files)
+    deleted = sum(f["deleted"] for f in files)
+    lines = [f"{head}: {len(files)} files, +{added} -{deleted} lines."]
+    size = d.get("size")
+    if size:
+        lines.append(f"  Bigger than {size['above_lines']}% of the last {size['of']} commits by lines, "
+                     f"{size['above_files']}% by files touched.")
+    shown = [f"{f['path']} ({f['status']}{', from ' + f['from'] if f.get('from') else ''})" for f in files[:15]]
+    lines.append("  Files: " + ", ".join(shown) + (f", and {len(files) - 15} more" if len(files) > 15 else ""))
+    if not d.get("graph"):
+        lines.append("  (no graph for this source: no symbols, dependents or tests)")
+    else:
+        syms = d.get("symbols") or []
+        if syms:
+            names = [f"{s['label']} ({s['file']}:{s['line']}{', new' if s['new'] else ''})" for s in syms[:20]]
+            lines.append("  Symbols changed: " + ", ".join(names) + (f", and {len(syms) - 20} more" if len(syms) > 20 else ""))
+        deps = d.get("dependents") or []
+        if deps:
+            lines.append(f"  Leaning on it from outside the change ({d.get('dependents_total', 0)}), check them:")
+            for x in deps[:10]:
+                by = ", ".join(f"{b['label']} ({b['file']}:{b['line']})" for b in x["by"][:6])
+                more = f", and {x['count'] - 6} more" if x["count"] > 6 else ""
+                lines.append(f"    {x['symbol']} <- {by}{more}")
+        tests = d.get("tests") or []
+        if tests:
+            names = ", ".join(f"{t['label']} ({t['file']}, {t['depth']} calls away)" for t in tests[:10])
+            more = f", and {d.get('tests_total', 0) - 10} more" if d.get("tests_total", 0) > 10 else ""
+            lines.append(f"  Tests that reach the change: {names}{more}")
+        elif syms:
+            lines.append("  No test reaches the changed symbols through the call graph.")
+    if d.get("tests_changed"):
+        lines.append("  Tests edited by the change: " + ", ".join(d["tests_changed"][:10]))
+    missing = d.get("missing_partners") or []
+    if missing:
+        lines.append("  Usually change together with files the change leaves out:")
+        for m in missing:
+            lines.append(f"    {m['file']} -> {m['partner']}  ({m['together']} commits together, "
+                         f"{round(m['share'] * 100)}% of its commits)")
+    bugs = d.get("bug_history") or []
+    if bugs:
+        lines.append("  Fix commits in the files changed (by message): "
+                     + ", ".join(f"{b['file']} {b['fixes']} (latest {day(b['last'])})" for b in bugs))
+    return "\n".join(lines)
+
+
 def _format_search_diff(source: str, out: dict, root=None) -> str:
     """Render a `search_diff` response: base branch, the modified files, and
     the hits inside them. Lived inline in the MCP tool until `lynx

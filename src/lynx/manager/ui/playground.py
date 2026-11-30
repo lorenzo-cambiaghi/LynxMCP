@@ -23,6 +23,7 @@ from .render import (
 from ..._format import (
     _format_outline_results,
     _format_deep_response,
+    _format_change_risk,
     _format_describe_symbol,
     _format_history,
     _format_impact,
@@ -435,6 +436,14 @@ def _register_playground_routes(app) -> None:
         if err: return err
         return _tool_text(
             lambda: _format_history(source, mgr.history(source, target, days=max(1, int(days)))),
+        )
+
+    @app.post("/api/playground/change_risk")
+    def pg_change_risk(source: str = Form(...), base: str = Form("")):
+        mgr, err = _mgr_or_err()
+        if err: return err
+        return _tool_text(
+            lambda: _format_change_risk(source, mgr.change_risk(source, base=base.strip() or None)),
         )
 
     @app.post("/api/playground/repo_overview")

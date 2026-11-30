@@ -112,6 +112,11 @@ TOOL_DESCRIPTIONS = {
         "Before changing a file or folder: how often it changes, who wrote it, the "
         "files that usually change with it, and its fix commits (from git)."
     ),
+    "change_risk": (
+        "After an edit, before you finish: the symbols you changed, the code outside "
+        "your change that uses them, files that usually change with yours and are "
+        "missing, and the tests that reach your change."
+    ),
     "feedback": (
         "Report that the index could not answer you, before giving up. Appended to "
         "a local log (never uploaded) so the index owner can tune sources and "
@@ -211,6 +216,8 @@ PARAM_DESCRIPTIONS = {
 
     "history.target": "File or folder; empty for the whole source.",
     "history.days": "Window for recent churn, in days.",
+
+    "change_risk.base": "Branch the change left (whole branch); empty: uncommitted changes.",
 }
 
 

@@ -135,6 +135,7 @@ layer enabled for the source.
 | `export_graph(target, mode?)` *(graph)* | Render a shareable, offline graph view as a single self-contained file: a symbol's blast radius (`mode=symbol`) or a file hub (`mode=module`). Writes to `reports_path` (default `<storage>/reports`). Also available as a CLI: `lynx graph export --symbol … \| --module …`. |
 | `search_diff(query, base?)` | Search only files changed vs a base branch, built for code review. (needs `git_integration`) |
 | `history(target?, days?)` | What git says about a file or folder: commits and lines changed (all time and in the last `days`), authors and the bus factor, the files that change in the same commits, and the commits that fixed bugs in it. (needs `git_integration`) |
+| `change_risk(base?)` | What the uncommitted changes, or with `base` a whole branch, touch and may break: changed symbols, outside code that uses them, usual partners left out, tests that reach them, bug history and size. (needs `git_integration`; the graph adds symbols, dependents and tests) |
 
 Every one of these is also a command: replace the underscores with hyphens
 (`find_definition` → `lynx find-definition ApplyDamage`) and you get the
@@ -1708,8 +1709,8 @@ layers the tools in three profiles:
 | Profile | Tools | Size of `tools/list` |
 |---|---|---|
 | `core` | search, describe_symbol, module_summary, find_usages, impact, prompt_hook, read_guard | 6.0k characters, about 1,500 tokens |
-| `standard` (default) | core + find_definition, find_similar, graph_query, repo_overview, search_diff, history | 11.2k characters, about 2,800 tokens |
-| `full` | all 20, adding deep_search, find_tests_for, export_graph, feedback and the maintenance tools | 16.9k characters, about 4,200 tokens |
+| `standard` (default) | core + find_definition, find_similar, graph_query, repo_overview, search_diff, history, change_risk | 11.8k characters, about 2,950 tokens |
+| `full` | all 21, adding deep_search, find_tests_for, export_graph, feedback and the maintenance tools | 17.4k characters, about 4,350 tokens |
 
 Measured with a codebase source, graph and git enabled. Before the
 profiles existed the list weighed 30.7k characters, about 7,700 tokens.
@@ -1933,6 +1934,7 @@ One more tool depends on `git_integration.enabled=true`:
 |---|---|
 | `search_diff(query, base?, top_k?)` | "Search only in files I changed vs `main` (or whatever `base`)." Auto-detects `main` / `master` / `develop`; pass `base=` to override. Returns `{base, modified_files, hits}`. Made for code review. |
 | `history(target?, days?)` | "What usually changes with this file, who wrote it, where did the fixes go?" Reads the repository's commits into a small store next to the index the first time (6,765 commits in 23 s on a large library), then only the new ones (0.1 s). A commit that touches more than 40 files (a reformat, a rename sweep) ties none of them together. Fix commits are the ones whose message says fix, bug, hotfix, regression or crash. A `.mailmap` merges an author's identities. |
+| `change_risk(base?)` | "I am done editing: what did I miss?" Without `base`, the staged, unstaged and untracked changes against HEAD; with `base`, everything since the branch left it. Lists the symbols the changed lines fall in (a type only when the change hits it outside its functions), the callers, type uses and subclasses outside the change, the files that changed with a changed file in at least 3 commits and 30% of its commits and are not in the change, the test functions that reach a changed symbol within four calls, the tests the change edits, the fix commits of the changed files, and how the change's size ranks among the last 200 commits. Each item says where it comes from; there is no overall score. |
 
 `module_summary` works for every codebase source; the graph adds two of
 its sections. `export_graph` is registered only when the graph layer is

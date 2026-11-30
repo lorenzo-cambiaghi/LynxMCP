@@ -40,6 +40,7 @@ ALL_TOOLS: Tuple[str, ...] = (
     "export_graph",
     "search_diff",
     "history",
+    "change_risk",
     "feedback",
     "list_sources",
     "get_rag_status",
@@ -74,6 +75,9 @@ STANDARD_TOOLS: Tuple[str, ...] = CORE_TOOLS + (
     # What changes with a file, who wrote it, where the fixes went: read
     # before an edit, from git, with no model.
     "history",
+    # The same after the edit: who leans on what changed, what is missing,
+    # which tests reach it.
+    "change_risk",
 )
 
 # Tools a client should load with the session instead of deferring them
@@ -101,10 +105,10 @@ DEFAULT_PROFILE = "standard"
 _NEEDS_CODEBASE = frozenset({
     "find_definition", "find_usages", "find_tests_for", "find_similar",
     "describe_symbol", "impact", "repo_overview", "module_summary",
-    "export_graph", "search_diff", "history",
+    "export_graph", "search_diff", "history", "change_risk",
 })
 _NEEDS_GRAPH = frozenset({"graph_query", "export_graph"})
-_NEEDS_GIT = frozenset({"search_diff", "history"})
+_NEEDS_GIT = frozenset({"search_diff", "history", "change_risk"})
 
 
 class ToolProfileError(ValueError):

@@ -426,7 +426,7 @@
 <section class="pg-panel hidden" data-panel="diff">
 
   <div class="mb-3 p-3 bg-amber-50 border border-amber-200 rounded text-xs text-amber-900">
-    💡 Diff search and history work only on codebase sources with
+    💡 Diff search, history and change risk work only on codebase sources with
     <code class="bg-amber-100 px-1 rounded">git_integration.enabled = true</code>.
     Diff search keeps to the files modified vs the base ref; history reads the commits.
   </div>
@@ -474,6 +474,23 @@
       <button type="submit" class="px-3 py-1.5 bg-orange-600 text-white rounded text-sm hover:bg-orange-700">Run</button>
     </div>
     <div id="history-results" class="mt-2"></div>
+  </form>
+
+  <form hx-post="/api/playground/change_risk"
+        hx-include="#pg-source"
+        hx-target="#risk-results"
+        class="mt-3 p-4 bg-white border border-slate-200 rounded space-y-2">
+    <div class="font-semibold text-slate-800 text-sm">change_risk</div>
+    <div class="text-xs text-slate-500">What the uncommitted changes (or a whole branch) touch and may break: outside callers, files that usually change with them, the tests that reach them.</div>
+    <div class="flex gap-3 items-end">
+      <div class="flex-1">
+        <label class="block text-xs text-slate-600 mb-1">Base branch (optional: the whole branch since it left it)</label>
+        <input name="base" placeholder="e.g. main"
+               class="w-full px-3 py-2 border border-slate-300 rounded text-sm font-mono">
+      </div>
+      <button type="submit" class="px-3 py-1.5 bg-orange-600 text-white rounded text-sm hover:bg-orange-700">Run</button>
+    </div>
+    <div id="risk-results" class="mt-2"></div>
   </form>
 
 </section>

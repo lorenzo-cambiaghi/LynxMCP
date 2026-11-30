@@ -189,7 +189,7 @@ def render_rules_for_sources(
         lines.append("## Code-aware structural queries (graph layer enabled)")
         lines.append("")
         lines.extend(structural)
-    if has_git and (has("search_diff") or has("history")):
+    if has_git and (has("search_diff") or has("history") or has("change_risk")):
         lines.append("")
         lines.append("## Git-aware tools (git_integration enabled)")
         lines.append("")
@@ -199,6 +199,9 @@ def render_rules_for_sources(
     if has_git and has("history"):
         lines.append("- `history(target)`: before editing a file, the files that usually change with it,")
         lines.append("  who wrote it and its fix commits. Check the files it names when your change is done.")
+    if has_git and has("change_risk"):
+        lines.append("- `change_risk()`: when your edit is done, the code outside it that uses what you")
+        lines.append("  changed, files that usually change with yours and are missing, and the tests to run.")
     lines.append("")
     lines.append("## How to search")
     lines.append("")

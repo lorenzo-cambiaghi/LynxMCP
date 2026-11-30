@@ -289,6 +289,45 @@ class GitHistory:
                 break
         return out
 
+    def co_changes(self, target: str, limit: int = 10) -> list:
+        """The files that change in the same commits as a source file."""
+        self.update()
+        path, _ = self._target(target)
+        db = self._connect()
+        try:
+            return self._co_changes(db, path, limit)
+        finally:
+            db.close()
+
+    def fix_counts(self, targets) -> dict:
+        """Source path -> (fix commits, date of the latest) for each file
+        that has any."""
+        self.update()
+        db = self._connect()
+        try:
+            out = {}
+            for t in targets:
+                path, _ = self._target(t)
+                n, last = db.execute(
+                    "SELECT count(DISTINCT c.id), max(c.ts) FROM changes ch JOIN commits c ON c.id = ch.commit_id"
+                    " WHERE ch.path = ? AND c.fix = 1", (path,)).fetchone()
+                if n:
+                    out[t] = (n, last)
+            return out
+        finally:
+            db.close()
+
+    def recent_sizes(self, n: int = 200) -> list:
+        """(lines changed, files touched) of the source's last `n` commits."""
+        self.update()
+        db = self._connect()
+        try:
+            return db.execute(
+                "SELECT sum(ch.added + ch.deleted), count(*) FROM commits c JOIN changes ch ON ch.commit_id = c.id"
+                " GROUP BY c.id ORDER BY max(c.ts) DESC, c.id DESC LIMIT ?", (n,)).fetchall()
+        finally:
+            db.close()
+
     def file_stats(self, days: int = 180, now: float | None = None) -> dict:
         """Per file of the source: commits and lines changed in the window,
         commits ever, fix commits ever, authors ever, last change. For

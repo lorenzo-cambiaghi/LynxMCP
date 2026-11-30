@@ -36,6 +36,7 @@ from ._format import (
     _format_impact,
     _format_module_summary,
     _format_repo_overview,
+    _format_change_risk,
     _format_history,
     _format_search_diff,
     _format_similar_results,
@@ -381,10 +382,11 @@ def _cmd_search_diff(args, build_manager, muted) -> int:
                     {"query": args.query, **data})
 
 
-class _HistoryOnly:
-    """What `lynx history` reads: each source's path and the folder of its
-    index, with no index opened. Git answers in a second what loading the
-    index of a 1.4-million-line library took 90 seconds to get to."""
+class _GitOnly:
+    """What `lynx history` and `lynx change-risk` read: each source's path,
+    the folder of its index, git and the graph on disk, with no index
+    opened. Git answers in a second what loading the index of a
+    1.4-million-line library took 90 seconds to get to."""
 
     def __init__(self, config):
         from pathlib import Path
@@ -400,12 +402,27 @@ class _HistoryOnly:
         b = self.backends[source]
         return GitHistory(b.source_config["path"], store_for(b.storage_dir)).summary(target, days=days)
 
+    def change_risk(self, source, base=None):
+        from .change_risk import assess
+        from .history import GitHistory, store_for
+        b = self.backends[source]
+        cfg = b.source_config
+        G = None
+        if (cfg.get("graph") or {}).get("enabled") and (b.storage_dir / "graph" / "nodes.json").exists():
+            from .graph import GraphLayer
+            # A follower reads the graph on disk and never builds or writes it.
+            G = GraphLayer(storage_dir=b.storage_dir / "graph", codebase_path=cfg["path"],
+                           supported_extensions=cfg["supported_extensions"],
+                           ignored_path_fragments=cfg.get("ignored_path_fragments") or [],
+                           ignored_globs=cfg.get("ignored_globs") or (), follower=True).graph
+        return assess(cfg["path"], G, GitHistory(cfg["path"], store_for(b.storage_dir)), base)
+
 
 def _cmd_history(args, build_manager, muted) -> int:
     from .cli import _emit_json, _load_config_or_exit
 
     as_json = bool(getattr(args, "as_json", False))
-    manager = _HistoryOnly(_load_config_or_exit(getattr(args, "config", None)))
+    manager = _GitOnly(_load_config_or_exit(getattr(args, "config", None)))
     source, err = resolve_backend(manager, getattr(args, "source", None), _has_git,
                                   "git-enabled codebase source")
     if err:
@@ -422,6 +439,29 @@ def _cmd_history(args, build_manager, muted) -> int:
     return _deliver(ctx, "history", _format_history(source, data), data)
 
 
+def _cmd_change_risk(args, build_manager, muted) -> int:
+    from .cli import _emit_json, _load_config_or_exit
+
+    as_json = bool(getattr(args, "as_json", False))
+    with muted(as_json):
+        manager = _GitOnly(_load_config_or_exit(getattr(args, "config", None)))
+    source, err = resolve_backend(manager, getattr(args, "source", None), _has_git,
+                                  "git-enabled codebase source")
+    if err:
+        if as_json:
+            _emit_json({"ok": False, "operation": "change_risk", "source": None, "error": err})
+        else:
+            print(f"error: {err}", file=sys.stderr)
+        return 2
+    ctx = _Ctx(manager, source, as_json)
+    try:
+        with muted(as_json):
+            data = manager.change_risk(source, base=args.base)
+    except Exception as e:
+        return _failed(ctx, "change_risk", e)
+    return _deliver(ctx, "change_risk", _format_change_risk(source, data), data)
+
+
 _DISPATCH = {
     "deep-search": _cmd_deep_search,
     "find-definition": _cmd_find_definition,
@@ -434,6 +474,7 @@ _DISPATCH = {
     "module-summary": _cmd_module_summary,
     "search-diff": _cmd_search_diff,
     "history": _cmd_history,
+    "change-risk": _cmd_change_risk,
 }
 
 # The commands this module serves, for `cli.py` to route on without

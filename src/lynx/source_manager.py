@@ -595,6 +595,11 @@ class SourceManager:
     def history_stats(self, source: str, days: int = 180) -> dict:
         return self._require_codebase(source).history_stats(days=days)
 
+    def change_risk(self, source: str, base: str | None = None) -> dict:
+        """What a codebase source's uncommitted changes, or its branch since
+        `base`, touch and may break."""
+        return self._require_codebase(source).change_risk(base=base)
+
     # ------------------------------------------------------------------
     # Cross-source operations
     # ------------------------------------------------------------------

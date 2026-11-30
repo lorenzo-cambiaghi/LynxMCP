@@ -1361,6 +1361,15 @@ class CodebaseBackend(SourceBackend):
         self._before_read()
         return self._git_history().summary(target, days=days)
 
+    def change_risk(self, base: str | None = None) -> dict:
+        """What the source's uncommitted changes (or, with `base`, its
+        branch) touch and may break (lynx/change_risk.py)."""
+        self._before_read()
+        from ..change_risk import assess
+        history = self._git_history()
+        G = self.graph.graph if self.graph is not None else None
+        return assess(self.source_config["path"], G, history, base)
+
     def history_stats(self, days: int = 180) -> dict:
         """Per file: commits, fix commits, authors, last change, recent churn."""
         self._before_read()

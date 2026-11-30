@@ -181,6 +181,7 @@ from ._format import (
     _format_similar_results,
     _format_search_diff,
     _format_history,
+    _format_change_risk,
 )
 
 
@@ -1052,6 +1053,22 @@ def _register_combined_tools(mcp, manager, *, has_graph: bool = False):
             except Exception as e:
                 return f"Error: {e}"
             return _format_history(src, out)
+
+        _desc_change_risk = _tool_desc("change_risk")
+
+        @mcp.tool(name="change_risk", description=_desc_change_risk, annotations=_ANN_READ)
+        def _change_risk(
+            source: _SourceArg = None,
+            base: Annotated[str | None, Field(description=_param("change_risk.base"))] = None,
+        ) -> str:
+            try:
+                src = _resolve_source(
+                    manager, source, predicate=_has_git, kind="git-enabled codebase source"
+                )
+                out = manager.change_risk(src, base=base or None)
+            except Exception as e:
+                return f"Error: {e}"
+            return _format_change_risk(src, out)
 
 
 class LynxServer(FastMCP):

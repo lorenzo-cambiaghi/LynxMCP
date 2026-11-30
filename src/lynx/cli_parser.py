@@ -209,6 +209,15 @@ def _add_query_parsers(sub) -> None:
     sp_hist.add_argument("--days", type=int, default=180,
                          help="Window for recent churn and hotspots (default 180).")
 
+    sp_risk = sub.add_parser(
+        "change-risk",
+        help="What your uncommitted changes (or a branch) touch and may break: "
+             "outside callers, files that usually change with them, tests that reach them.",
+    )
+    _common(sp_risk, source_help="Git-enabled codebase source.")
+    sp_risk.add_argument("--base", metavar="REF",
+                         help="The branch the change left: assess the whole branch.")
+
 
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
