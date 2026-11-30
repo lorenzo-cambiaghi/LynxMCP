@@ -1358,7 +1358,9 @@ class CodebaseBackend(SourceBackend):
         """
         self._before_read()
         from ..overview import build_overview
-        return build_overview(self.source_config["path"])
+        return build_overview(self.source_config["path"],
+                              ignored_fragments=self.source_config.get("ignored_path_fragments") or (),
+                              ignored_globs=self.source_config.get("ignored_globs") or ())
 
     def _git_history(self):
         """The source's git history store (lynx/history.py), next to its index."""

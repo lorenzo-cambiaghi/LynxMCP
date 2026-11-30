@@ -51,16 +51,25 @@ _MANIFESTS = {
 }
 
 
-def _walk(root: Path, max_files: int = 30000):
-    """Yield files under `root`, pruning dependency/build/VCS dirs in place."""
+def _walk(root: Path, max_files: int = 30000, ignored_fragments=(), ignored_globs=()):
+    """Yield files under `root`, pruning dependency/build/VCS dirs in place,
+    and what the source ignores: a source that leaves its benchmark corpora
+    out of the index has no Java and no `dotnet build` because of them."""
+    from .fs_scan import _frag_hit, glob_hit, normalize_fragments, normalize_globs
+    frags = normalize_fragments(ignored_fragments)
+    globs = normalize_globs(ignored_globs)
     count = 0
     for dirpath, dirnames, filenames in os.walk(root):
         dirnames[:] = [
             d for d in dirnames
-            if d not in _PRUNE_DIRS and not d.startswith(".")
-            or d in {".github"}  # keep CI config visible
+            if (d not in _PRUNE_DIRS and not d.startswith(".")
+                or d in {".github"})  # keep CI config visible
+            and not (frags and _frag_hit(os.path.join(dirpath, d), frags))
         ]
         for f in filenames:
+            full = os.path.join(dirpath, f)
+            if (frags and _frag_hit(full, frags)) or (globs and glob_hit(full, str(root), globs)):
+                continue
             yield Path(dirpath) / f
             count += 1
             if count >= max_files:
@@ -246,13 +255,14 @@ def _detect_commands(root: Path, manifests: list, files: list) -> dict:
     return {"build": _uniq(build), "test": _uniq(test), "run": _uniq(run)}
 
 
-def build_overview(root) -> dict:
-    """Produce the orientation map for a codebase rooted at `root`."""
+def build_overview(root, ignored_fragments=(), ignored_globs=()) -> dict:
+    """Produce the orientation map for a codebase rooted at `root`, leaving
+    out what the source's ignore rules leave out of its index."""
     root = Path(root)
     if not root.is_dir():
         return {"root": str(root), "error": "path is not a directory"}
 
-    files = list(_walk(root))
+    files = list(_walk(root, ignored_fragments=ignored_fragments, ignored_globs=ignored_globs))
     manifests = _detect_manifests(root, files)
     return {
         "root": str(root),
