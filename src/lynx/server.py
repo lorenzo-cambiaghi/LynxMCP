@@ -1133,6 +1133,37 @@ def _register_combined_tools(mcp, manager, *, has_graph: bool = False):
             return _format_health(src, out)
 
 
+def _freshness_note(manager) -> str:
+    """One line naming the sources whose index is behind the files, or ""."""
+    parts = []
+    for name, backend in list(manager.backends.items()):
+        f = getattr(backend, "freshness", None)
+        v = f() if callable(f) else None
+        if not v:
+            continue
+        bits = []
+        if v.get("pending"):
+            bits.append(f"{v['pending']} changed file{'s' if v['pending'] != 1 else ''} waiting to be indexed")
+        if v.get("building"):
+            bits.append("a build running")
+        parts.append(f"{name!r}: " + " and ".join(bits))
+    if not parts:
+        return ""
+    return ("Note: the index is catching up (" + "; ".join(parts) + "); answers about "
+            "those files may be a few seconds behind them.")
+
+
+def _with_note(result, note: str):
+    """The tool's answer with the note after it, in the text a client reads
+    and in the structured result alike."""
+    from mcp.types import TextContent
+    content, structured = (result if isinstance(result, tuple) else (result, None))
+    content = list(content) + [TextContent(type="text", text=note)]
+    if isinstance(structured, dict) and isinstance(structured.get("result"), str):
+        structured = {**structured, "result": structured["result"] + "\n\n" + note}
+    return (content, structured) if isinstance(result, tuple) else content
+
+
 class LynxServer(FastMCP):
     """FastMCP plus two things the SDK leaves to the server: a call to a tool
     the profile hid answers with the profile and the fix instead of
@@ -1141,6 +1172,12 @@ class LynxServer(FastMCP):
     server passes none)."""
 
     hidden_tools: dict = {}
+    # A callable giving a note when the index is behind the files (run_server
+    # sets it); answers then say so, and say nothing more otherwise.
+    freshness_of = None
+    # Their answers are JSON for a hook, or are about the index's state already.
+    _NO_FRESHNESS_NOTE = frozenset({"prompt_hook", "read_guard", "get_rag_status", "list_sources",
+                                    "update_source_index", "feedback"})
 
     def __init__(self, name: str, *, instructions: str | None = None) -> None:
         super().__init__(name, instructions=instructions)
@@ -1190,7 +1227,14 @@ class LynxServer(FastMCP):
         message = self.hidden_tools.get(name)
         if message is not None:
             raise ToolError(message)
-        return await super().call_tool(name, arguments)
+        result = await super().call_tool(name, arguments)
+        if self.freshness_of is None or name in self._NO_FRESHNESS_NOTE:
+            return result
+        try:
+            note = self.freshness_of()
+        except Exception:
+            note = ""
+        return _with_note(result, note) if note else result
 
 
 def package_version() -> str:
@@ -1372,6 +1416,7 @@ def run_server(config_path=None, profile: str | None = None, sources=None, *, co
     # embed the live source catalog: every client gets the usage playbook
     # automatically, without installing a rules file.
     mcp = LynxServer("lynx", instructions=_build_instructions(manager, selected, profile_name))
+    mcp.freshness_of = lambda: _freshness_note(manager)
     if http_port is not None:
         mcp.offload_sync_tools()
 

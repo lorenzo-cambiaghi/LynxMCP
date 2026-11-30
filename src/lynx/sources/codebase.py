@@ -495,6 +495,21 @@ class CodebaseBackend(SourceBackend):
     # Status
     # ------------------------------------------------------------------
 
+    def freshness(self) -> dict | None:
+        """How far the index is behind the files, as the process that keeps
+        it sees it: changed files waiting to be indexed (debounced, or put
+        off until a running build ends) and whether a build runs. None when
+        it is up to date, or when another process keeps it."""
+        if not getattr(self, "is_owner", False):
+            return None
+        h = getattr(self, "_handler", None)
+        pending = (len(getattr(h, "_pending", {}) or {}) + len(getattr(h, "_deferred", {}) or {})) if h else 0
+        rag = getattr(self, "rag", None)
+        building = bool(getattr(rag, "building", False)) if rag is not None else False
+        if not pending and not building:
+            return None
+        return {"pending": pending, "building": building}
+
     def status(self) -> dict:
         self._before_read()
         try:

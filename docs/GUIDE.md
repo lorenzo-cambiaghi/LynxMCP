@@ -145,6 +145,12 @@ Every one of these is also a command: replace the underscores with hyphens
 same answer, rendered by the same code. See
 [Command-line interface](#command-line-interface).
 
+When the index is behind the files (changed files waiting to be indexed,
+or a build running), every answer ends with one line that says so and
+names the source; when it is not, answers carry nothing extra. Only the
+process that keeps the index can tell, so a follower stays silent. The
+hook tools and the status tools never get the line.
+
 `lynx brief` has no tool of its own: it writes what the agents should know
 before their first question into the file they already read. It prints, or
 with `--write CLAUDE.md` (or `AGENTS.md`) puts between two markers, a short
