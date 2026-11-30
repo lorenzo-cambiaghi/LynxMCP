@@ -14,6 +14,7 @@ from __future__ import annotations
 import threading
 
 import anyio
+import pytest
 
 from lynx.cli_parser import _build_parser as build_parser
 
@@ -120,7 +121,8 @@ def test_over_http_requests_from_another_host_or_origin_are_refused():
     assert set(security.allowed_hosts) == {"127.0.0.1:*", "localhost:*", "[::1]:*"}
 
 
-def test_over_http_a_scan_of_the_whole_source_does_not_hold_up_the_searches():
+@pytest.mark.parametrize("scan", [("dead_code", {}), ("graph_query", {"operation": "audit"})])
+def test_over_http_a_scan_of_the_whole_source_does_not_hold_up_the_searches(scan):
     from mcp.types import ToolAnnotations
     from lynx.server import LynxServer
     mcp = LynxServer("t")
@@ -134,6 +136,13 @@ def test_over_http_a_scan_of_the_whole_source_does_not_hold_up_the_searches():
         done.wait(5)                        # 22 s on a library of 8,000 files
         return "scanned"
 
+    @mcp.tool(name="graph_query", description="d", annotations=read_only)
+    def graph_query(operation: str) -> str:
+        if operation == "audit":            # every file of a C# package
+            scanning.set()
+            done.wait(5)
+        return "scanned"
+
     @mcp.tool(name="search", description="d", annotations=read_only)
     def search(q: str) -> str:
         return "found " + q
@@ -145,7 +154,7 @@ def test_over_http_a_scan_of_the_whole_source_does_not_hold_up_the_searches():
             out[key] = str(await mcp.call_tool(name, args))
 
         async with anyio.create_task_group() as tg:
-            tg.start_soon(call, "dead_code", {}, "scan")
+            tg.start_soon(call, scan[0], scan[1], "scan")
             await anyio.to_thread.run_sync(scanning.wait, 5)
             with anyio.fail_after(5):
                 await call("search", {"q": "x"}, "search")

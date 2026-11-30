@@ -1192,6 +1192,9 @@ class LynxServer(FastMCP):
     # Tools that read every file of a source or its whole git history: tens
     # of seconds on a large one, minutes for a first read of a long history.
     _SCAN_TOOLS = frozenset({"dead_code", "doc_drift", "history", "change_risk", "health"})
+    # A call of another tool that does the same: the audit of a C# package
+    # reads every file of it.
+    _SCAN_CALLS = {"graph_query": ("operation", frozenset({"audit"}))}
 
     def __init__(self, name: str, *, instructions: str | None = None) -> None:
         super().__init__(name, instructions=instructions)
@@ -1222,6 +1225,7 @@ class LynxServer(FastMCP):
         annotations = kwargs.get("annotations")
         queue = ("scan" if kwargs.get("name") in self._SCAN_TOOLS
                  else "read" if getattr(annotations, "readOnlyHint", False) else "write")
+        scan_when = self._SCAN_CALLS.get(kwargs.get("name"))
 
         def decorator(fn):
             import functools
@@ -1232,9 +1236,12 @@ class LynxServer(FastMCP):
             @functools.wraps(fn)
             async def run(**arguments):
                 import anyio
-                limiter = self._limiters.get(queue)
+                q = queue
+                if scan_when and arguments.get(scan_when[0]) in scan_when[1]:
+                    q = "scan"
+                limiter = self._limiters.get(q)
                 if limiter is None:
-                    limiter = self._limiters[queue] = anyio.CapacityLimiter(1)
+                    limiter = self._limiters[q] = anyio.CapacityLimiter(1)
                 return await anyio.to_thread.run_sync(functools.partial(fn, **arguments), limiter=limiter)
             register(run)
             return fn

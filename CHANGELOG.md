@@ -57,9 +57,10 @@ with a short prefix (`IsModeBrush` beside `ModeBrush`, which a command
 system finds by name). On this repository it finds 2, both unused; on a
 private C# library of 8,184 files, 127 public members and types nothing in
 the library names and none private, with 293 more a framework may call.
-Over HTTP this tool, `doc_drift`, `history`, `change_risk` and `health`
-wait in a queue of their own: a scan of a large source or a first read of
-a long history does not hold up the searches and hooks of other sessions.
+Over HTTP this tool, `doc_drift`, `history`, `change_risk`, `health` and
+the `audit` of `graph_query` wait in a queue of their own: a scan of a
+large source or a first read of a long history does not hold up the
+searches and hooks of other sessions.
 
 A `health` tool (full profile), `lynx health [PATH]` and a playground panel
 rank the hotspots of a source: code files both complex and changing, scored
