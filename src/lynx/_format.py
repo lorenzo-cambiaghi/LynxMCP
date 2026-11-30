@@ -355,8 +355,15 @@ def _format_change_risk(source: str, d: dict) -> str:
     else:
         syms = d.get("symbols") or []
         if syms:
-            names = [f"{s['label']} ({s['file']}:{s['line']}{', new' if s['new'] else ''})" for s in syms[:20]]
+            names = [f"{s['label']} ({s['file']}:{s['line']}{', new' if s['new'] else ''}"
+                     f"{', deleted' if s.get('deleted') else ''})" for s in syms[:20]]
             lines.append("  Symbols changed: " + ", ".join(names) + (f", and {len(syms) - 20} more" if len(syms) > 20 else ""))
+        if d.get("graph_behind"):
+            lines.append("  The graph has not caught up with these files yet, so their symbols may be off: "
+                         + ", ".join(d["graph_behind"]))
+        if d.get("deleted_unknown"):
+            lines.append("  Deleted, and already out of the graph (search for what they declared): "
+                         + ", ".join(d["deleted_unknown"]))
         deps = d.get("dependents") or []
         if deps:
             lines.append(f"  Leaning on it from outside the change ({d.get('dependents_total', 0)}), check them:")

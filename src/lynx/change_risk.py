@@ -19,6 +19,7 @@ blindly. Git, the graph and SQL, no model.
 """
 from __future__ import annotations
 
+import hashlib
 import os
 import re
 import subprocess
@@ -43,7 +44,24 @@ def _git(cwd: str, *args, check=True) -> str:
 
 
 def _unquote(p: str) -> str:
-    return p[1:-1] if len(p) > 1 and p[0] == p[-1] == '"' else p
+    """A path from a diff header: git ends one with a tab when it holds a
+    space, and quotes one with a quote, a backslash or a control character."""
+    from .history import unquote_git_path
+    return unquote_git_path(p.rstrip("\t"))
+
+
+def _side(p: str, prefix: str) -> str:
+    p = _unquote(p)
+    return p[len(prefix):] if p.startswith(prefix) else p
+
+
+def _header_path(head: str) -> str:
+    """The new path of `diff --git a/x b/x`, quoted or not."""
+    cut = head.rfind(' "b/')
+    if cut >= 0:
+        return _side(head[cut + 1:], "b/")
+    cut = head.rfind(" b/")
+    return _side(head[cut + 1:], "b/") if cut >= 0 else ""
 
 
 def read_diff(source_path: str, base: str | None = None) -> dict:
@@ -67,9 +85,7 @@ def read_diff(source_path: str, base: str | None = None) -> dict:
         if line.startswith("diff --git "):
             # The header's path: the only one a binary file gets.
             head = line[len("diff --git "):]
-            cut = head.rfind(" b/")
-            cur = {"status": "M", "added": 0, "deleted": 0, "ranges": [],
-                   "header": _unquote(head[cut + 3:]) if cut >= 0 else ""}
+            cur = {"status": "M", "added": 0, "deleted": 0, "ranges": [], "header": _header_path(head)}
             seen.append(cur)
             continue
         if cur is None:
@@ -82,13 +98,12 @@ def read_diff(source_path: str, base: str | None = None) -> dict:
             cur["status"] = "R"
             cur["from"] = _unquote(line[len("rename from "):])
         elif line.startswith("--- "):
-            old = line[4:]
             if cur["status"] == "D":
-                files[_unquote(old)[2:] if old.startswith(("a/", '"a/')) else _unquote(old)] = cur
+                files[_side(line[4:], "a/")] = cur
         elif line.startswith("+++ "):
-            new = _unquote(line[4:])
+            new = _side(line[4:], "b/")
             if new != "/dev/null":
-                files[new[2:] if new.startswith("b/") else new] = cur
+                files[new] = cur
         elif line.startswith("rename to "):
             files[_unquote(line[len("rename to "):])] = cur
         elif line.startswith("@@"):
@@ -107,15 +122,18 @@ def read_diff(source_path: str, base: str | None = None) -> dict:
     for f in seen:
         f.pop("header", None)
     if not base:
-        for rel in _git(src, "ls-files", "--others", "--exclude-standard").splitlines():
-            rel = _unquote(rel.strip())
+        for rel in _git(src, "ls-files", "-z", "--others", "--exclude-standard").split("\0"):
             if not rel:
                 continue
             try:
-                with open(os.path.join(src, rel), encoding="utf-8", errors="replace") as fh:
-                    n = sum(1 for _ in fh)
+                with open(os.path.join(src, rel), "rb") as fh:
+                    data = fh.read()
             except OSError:
                 continue
+            if b"\0" in data[:8192]:  # a binary file has no lines to count
+                files[rel] = {"status": "A", "added": 0, "deleted": 0, "ranges": [], "binary": True}
+                continue
+            n = data.count(b"\n") + (1 if data and not data.endswith(b"\n") else 0)
             files[rel] = {"status": "A", "added": n, "deleted": 0, "ranges": [(1, max(n, 1))]}
     return {"what": what, "files": {k.replace("\\", "/"): v for k, v in files.items()}}
 
@@ -146,10 +164,11 @@ def _symbols_hit(nodes: list, ranges: list) -> list:
 
 
 def assess(source_path: str, G=None, history=None, base: str | None = None, *,
-           limit: int = 12) -> dict:
+           limit: int = 12, indexed_sha=None) -> dict:
     """Everything the module docstring lists, for one source. `G` is the
     source's graph (None: no symbols, dependents or tests); `history` its
-    GitHistory (None: no partners, bug history or size)."""
+    GitHistory (None: no partners, bug history or size); `indexed_sha(path)`
+    the SHA-256 the graph read a file at, to tell the files it lags behind."""
     src = os.path.normpath(os.path.abspath(source_path))
     diff = read_diff(src, base)
     files = diff["files"]
@@ -177,15 +196,43 @@ def assess(source_path: str, G=None, history=None, base: str | None = None, *,
                 k = os.path.normcase(os.path.normpath(f))
                 if k in changed_abs:
                     of_file.setdefault(k, []).append((n, d))
-        symbols = []
+        # The graph lags the files by a few seconds while the watcher works:
+        # the changed lines of a file it read at another content may be
+        # matched to the wrong symbols.
+        behind = []
+        if indexed_sha is not None:
+            for p, f in sorted(files.items()):
+                if f["status"] == "D":
+                    continue
+                seen = indexed_sha(abs_of[p])
+                if not seen:
+                    continue
+                try:
+                    with open(abs_of[p], "rb") as fh:
+                        live = hashlib.sha256(fh.read()).hexdigest()
+                except OSError:
+                    continue
+                if live != seen:
+                    behind.append(p)
+        out["graph_behind"] = behind
+        symbols, gone = [], []
         for p, f in sorted(files.items()):
-            if f["status"] == "D":
-                continue
             nodes = of_file.get(os.path.normcase(os.path.normpath(abs_of[p])), [])
+            if f["status"] == "D":
+                # A deleted file breaks whoever used anything in it. The graph
+                # still holds it until the watcher catches up, or always when
+                # the change is a branch against its base.
+                if nodes:
+                    symbols.extend((n, d, p) for n, d in nodes)
+                else:
+                    gone.append(p)
+                continue
             for n, d in _symbols_hit(nodes, f["ranges"]):
                 symbols.append((n, d, p))
         out["symbols"] = [{"label": d.get("label"), "kind": d.get("kind"), "file": p, "line": d.get("start_line"),
-                           "new": files[p]["status"] == "A"} for _, d, p in symbols]
+                           "new": files[p]["status"] == "A", "deleted": files[p]["status"] == "D"}
+                          for _, d, p in symbols]
+        out["deleted_unknown"] = gone
         # The code outside the change that leans on what changed.
         deps, total = [], 0
         for n, d, p in symbols:

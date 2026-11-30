@@ -55,11 +55,15 @@ def _repo(tmp_path: Path) -> Path:
     return root
 
 
-def _graph(tmp_path: Path, root: Path):
+def _layer(tmp_path: Path, root: Path):
     from lynx.graph import GraphLayer
     layer = GraphLayer(storage_dir=tmp_path / "graph", codebase_path=root, supported_extensions=[".py"])
     layer.rebuild(force=True)
-    return layer.graph
+    return layer
+
+
+def _graph(tmp_path: Path, root: Path):
+    return _layer(tmp_path, root).graph
 
 
 def test_a_change_names_who_leans_on_it_what_should_change_with_it_and_its_tests(tmp_path):
@@ -124,3 +128,26 @@ def test_a_field_changed_names_its_class_and_a_method_changed_only_the_method(tm
     _write(root, {"shop.py": body.replace("    def price", "    def tax(self):\n        return 1\n\n    def price")})
     out = assess(str(root), _graph(tmp_path / "c", G_root), None)
     assert [s["label"] for s in out["symbols"]] == ["Shop.tax"], "a method added between others changes no type"
+
+
+def test_a_name_with_a_space_a_deleted_file_and_an_untracked_binary(tmp_path):
+    root = tmp_path / "repo"
+    root.mkdir()
+    _git(root, "init", "-q", "-b", "main")
+    _commit(root, {"my file.py": "def a():\n    return 1\n", "lib.py": "def helper():\n    return 1\n",
+                   "caller.py": "from lib import helper\n\n\ndef use():\n    return helper()\n"}, "start")
+    layer = _layer(tmp_path, root)  # built before the change, as the graph lags the working tree
+    G = layer.graph
+    _write(root, {"my file.py": "def a():\n    return 2\n", "blob.bin": b"\x00\x01\n" * 500})
+    (root / "lib.py").unlink()
+    files = read_diff(str(root))["files"]
+    assert set(files) == {"my file.py", "lib.py", "blob.bin"}, "git ends a header path with a space by a tab"
+    assert files["blob.bin"]["added"] == 0 and files["blob.bin"].get("binary")
+    out = assess(str(root), G, None, indexed_sha=layer.indexed_sha256)
+    assert {(s["label"], s["deleted"]) for s in out["symbols"]} == {("a", False), ("helper", True)}
+    assert out["dependents"] == [{"symbol": "helper", "file": "lib.py", "count": 1,
+                                  "by": [{"label": "use", "file": "caller.py", "line": 5}]}]
+    # the graph read "my file.py" before the change: its symbols may be off
+    assert out["graph_behind"] == ["my file.py"]
+    layer.update_file(str(root / "my file.py"))
+    assert assess(str(root), layer.graph, None, indexed_sha=layer.indexed_sha256)["graph_behind"] == []

@@ -1580,6 +1580,11 @@ class GraphLayer:
             self._persist()
             return True
 
+    def indexed_sha256(self, abs_path: str) -> str | None:
+        """The SHA-256 of a file as the graph last read it (None: not read)."""
+        entry = self._file_hashes.get(os.path.normpath(os.path.abspath(abs_path)))
+        return entry.get("sha256") if entry else None
+
     def remove_file(self, abs_path: str) -> bool:
         if self.follower:
             return False

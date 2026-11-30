@@ -1385,7 +1385,8 @@ class CodebaseBackend(SourceBackend):
         from ..change_risk import assess
         history = self._git_history()
         G = self.graph.graph if self.graph is not None else None
-        return assess(self.source_config["path"], G, history, base)
+        return assess(self.source_config["path"], G, history, base,
+                      indexed_sha=self.graph.indexed_sha256 if self.graph is not None else None)
 
     def health(self, target: str = "", days: int = 180, limit: int = 20) -> dict:
         """The hotspots of the source, complex and changing, and the check

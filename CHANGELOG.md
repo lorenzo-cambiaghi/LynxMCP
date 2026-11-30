@@ -94,8 +94,11 @@ of its commits), the tests that reach a changed symbol within four calls,
 the fix commits of the changed files, and where the change's size falls
 among the last 200 commits. Without a base it reads the staged, unstaged
 and untracked changes; with `--base main` the whole branch since it left
-main. Each part is a fact with its source, with no overall score. It
-needs `git_integration`; without the graph it still lists the files, the
+main. Each part is a fact with its source, with no overall score. A
+deleted file counts with every symbol it declared, so the code that used
+them is listed. A changed file the graph read at another content is named,
+because its symbols may be off until the watcher catches up. It needs
+`git_integration`; without the graph it still lists the files, the
 partners left out, the bug history and the size.
 
 A `history` tool, `lynx history PATH` and a panel in the playground say what
