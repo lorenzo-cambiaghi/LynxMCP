@@ -11,11 +11,19 @@ Code lives in `src/app.py` and `src/gone.py`; the package one is `pkg/util.py`.
 Routes like `/api/v1/openapi.json` and repos like `owner/Thing.Json` are not files.
 The workflow is `.github/workflows/ci.yml`.
 Call `known_func()` or `gone_func()`, with `GITHUB_TOKEN` set.
+A link is written `[text](nowhere/example.py)`; from the root, [the app](/src/app.py) and [the lost](/src/lost.py).
+The header is `src/Missing.PY`.
 
 ```bash
 cat src/fenced_away.py
 `also_fenced_away()`
 ```
+
+````markdown
+```python
+`src/fenced_too.py`, still inside: the inner fence opens nothing
+```
+````
 """
 
 
@@ -44,8 +52,10 @@ def test_a_missing_link_is_certain_and_a_missing_path_likely(tmp_path, monkeypat
     out = doc_drift_of(_source(tmp_path))
     got = [(f["doc"], f["line"], f["ref"], f["level"]) for f in out["findings"]]
     assert got == [("docs/guide.md", 3, "../src/old.py", "certain"),
-                   ("docs/guide.md", 5, "src/gone.py", "likely")], got
-    assert out["counts"] == {"certain": 1, "likely": 1}
+                   ("docs/guide.md", 9, "/src/lost.py", "certain"),
+                   ("docs/guide.md", 5, "src/gone.py", "likely"),
+                   ("docs/guide.md", 10, "src/Missing.PY", "likely")], got
+    assert out["counts"] == {"certain": 2, "likely": 2}
 
 
 def test_a_name_no_code_file_writes_is_possible_and_listed_only_when_asked(tmp_path):

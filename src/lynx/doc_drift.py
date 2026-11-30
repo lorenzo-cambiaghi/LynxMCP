@@ -30,6 +30,7 @@ from collections import Counter
 DOC_EXTENSIONS = (".md", ".mdx", ".rst")
 _LINK = re.compile(r"\[[^\]]*\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)")
 _SPAN = re.compile(r"`([^`\n]+)`")
+_FENCE = re.compile(r"^(`{3,}|~{3,})(.*)$")
 _PATH = re.compile(r"^\.{0,2}/?[\w.@-]+(?:/[\w.@-]+)+/?$")
 _FILE_EXT = frozenset(("py", "cs", "js", "jsx", "ts", "tsx", "mjs", "md", "mdx", "rst", "txt", "json", "toml",
                        "yaml", "yml", "ini", "cfg", "html", "css", "xml", "csproj", "sln", "props", "targets",
@@ -69,18 +70,30 @@ def check(root: str, doc_files, code_words: Counter, *, target: str = "", limit:
                 lines = fh.read().splitlines()
         except OSError:
             continue
-        fenced = False
+        fence = None  # the open fence: its character and its length
         for n, line in enumerate(lines, 1):
-            if line.lstrip().startswith(("```", "~~~")):
-                fenced = not fenced
+            f = _FENCE.match(line.lstrip())
+            if f:
+                run = f.group(1)
+                if fence is None:
+                    fence = (run[0], len(run))
+                    continue
+                # A fence closes with its own character, at least as long, and
+                # nothing after it: a shorter one inside is the block's text.
+                if run[0] == fence[0] and len(run) >= fence[1] and not f.group(2).strip():
+                    fence = None
+                    continue
+            if fence is not None:
                 continue
-            if fenced:
-                continue
-            for m in _LINK.finditer(line):
+            # A link written inside `code` is an example, not a link.
+            prose = _SPAN.sub(lambda s: " " * len(s.group(0)), line)
+            for m in _LINK.finditer(prose):
                 ref = m.group(1).split("#", 1)[0].split("?", 1)[0]
                 if not ref or "://" in ref or ref.startswith(("mailto:", "#")) or any(c in ref for c in "<>*{}"):
                     continue
-                target_path = os.path.normpath(os.path.join(here, ref))
+                # A link from "/" starts at the repository's root, as GitHub reads it.
+                target_path = os.path.normpath(os.path.join(root, ref.lstrip("/")) if ref.startswith("/")
+                                               else os.path.join(here, ref))
                 if os.path.relpath(target_path, root).startswith(".."):
                     continue  # another repository's: not this source's to check
                 if not os.path.exists(target_path) and \
@@ -94,7 +107,9 @@ def check(root: str, doc_files, code_words: Counter, *, target: str = "", limit:
                 if _PATH.match(s) and "/" in s:
                     p = s.rstrip("/")
                     ext = p.rsplit("/", 1)[-1].rsplit(".", 1)
-                    if s.startswith(("http", "/")) or len(ext) < 2 or ext[1] not in _FILE_EXT:
+                    # `.PY` is a file's, `.Json` a namespace's (`owner/Thing.Json`)
+                    if s.startswith(("http", "/")) or len(ext) < 2 or not (
+                            ext[1] in _FILE_EXT or ext[1].isupper() and ext[1].lower() in _FILE_EXT):
                         continue
                     # only a leading "./": a dot is part of `.github/..`
                     bare = p[2:] if p.startswith("./") else p
