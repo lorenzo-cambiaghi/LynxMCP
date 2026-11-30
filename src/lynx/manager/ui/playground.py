@@ -24,6 +24,7 @@ from ..._format import (
     _format_outline_results,
     _format_deep_response,
     _format_change_risk,
+    _format_dead_code,
     _format_describe_symbol,
     _format_health,
     _format_history,
@@ -453,6 +454,14 @@ def _register_playground_routes(app) -> None:
         if err: return err
         return _tool_text(
             lambda: _format_health(source, mgr.health(source, target, days=max(1, int(days)))),
+        )
+
+    @app.post("/api/playground/dead_code")
+    def pg_dead_code(source: str = Form(...), target: str = Form(""), include_low: str = Form("")):
+        mgr, err = _mgr_or_err()
+        if err: return err
+        return _tool_text(
+            lambda: _format_dead_code(source, mgr.dead_code(source, target, include_low=bool(include_low))),
         )
 
     @app.post("/api/playground/repo_overview")

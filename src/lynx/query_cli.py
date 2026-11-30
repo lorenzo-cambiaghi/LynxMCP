@@ -37,6 +37,7 @@ from ._format import (
     _format_module_summary,
     _format_repo_overview,
     _format_change_risk,
+    _format_dead_code,
     _format_health,
     _format_history,
     _format_search_diff,
@@ -422,6 +423,14 @@ class _GitOnly:
         return assess(b.source_config["path"], self._graph(source),
                       GitHistory(b.source_config["path"], store_for(b.storage_dir)), base)
 
+    def dead_code(self, source, target="", include_low=False, limit=100):
+        from .dead_code import dead_code_of
+        G = self._graph(source)
+        if G is None:
+            raise ValueError(f"source {source!r} has no graph on disk: dead code needs it")
+        return dead_code_of(G, self.backends[source].source_config, target=target,
+                            include_low=include_low, limit=limit)
+
     def health(self, source, target="", days=180, limit=20):
         from .health import hotspots
         from .history import GitHistory, store_for
@@ -477,6 +486,28 @@ def _cmd_change_risk(args, build_manager, muted) -> int:
     return _deliver(ctx, "change_risk", _format_change_risk(source, data), data)
 
 
+def _cmd_dead_code(args, build_manager, muted) -> int:
+    from .cli import _emit_json, _load_config_or_exit
+
+    as_json = bool(getattr(args, "as_json", False))
+    with muted(as_json):
+        manager = _GitOnly(_load_config_or_exit(getattr(args, "config", None)))
+    source, err = resolve_backend(manager, getattr(args, "source", None), _is_codebase, "codebase source")
+    if err:
+        if as_json:
+            _emit_json({"ok": False, "operation": "dead_code", "source": None, "error": err})
+        else:
+            print(f"error: {err}", file=sys.stderr)
+        return 2
+    ctx = _Ctx(manager, source, as_json)
+    try:
+        with muted(as_json):
+            data = manager.dead_code(source, args.target, include_low=args.all, limit=args.limit)
+    except Exception as e:
+        return _failed(ctx, "dead_code", e)
+    return _deliver(ctx, "dead_code", _format_dead_code(source, data), data)
+
+
 def _cmd_health(args, build_manager, muted) -> int:
     from .cli import _emit_json, _load_config_or_exit
 
@@ -514,6 +545,7 @@ _DISPATCH = {
     "history": _cmd_history,
     "change-risk": _cmd_change_risk,
     "health": _cmd_health,
+    "dead-code": _cmd_dead_code,
 }
 
 # The commands this module serves, for `cli.py` to route on without

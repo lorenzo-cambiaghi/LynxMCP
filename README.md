@@ -216,7 +216,7 @@ The tool surface is fixed regardless of how many sources you configure, split in
 |---|---|---|
 | `core` (7) | `search`, `describe_symbol`, `module_summary`, `find_usages`, `impact`, plus the two hook tools (`prompt_hook`, `read_guard`) | ~1,500 tokens |
 | `standard` (14, default) | `core` + `find_definition`, `find_similar`, `graph_query`, `repo_overview`, `search_diff`, `history`, `change_risk` | ~2,950 tokens |
-| `full` (22) | `standard` + `deep_search`, `find_tests_for`, `export_graph`, `health`, `feedback`, `list_sources`, `get_rag_status`, `update_source_index` | ~4,550 tokens |
+| `full` (23) | `standard` + `deep_search`, `find_tests_for`, `export_graph`, `health`, `dead_code`, `feedback`, `list_sources`, `get_rag_status`, `update_source_index` | ~4,750 tokens |
 
 Select a profile with `--profile core|standard|full`, `LYNX_TOOL_PROFILE`, or `tools.profile` / `tools.include` in `config.json`. Every tool is also a CLI subcommand (`lynx search ...`, `lynx find-definition ApplyDamage`, `lynx impact ApplyDamage`, `lynx graph query --op callers --symbol ApplyDamage`) with `--json` for scripts.
 
@@ -240,6 +240,7 @@ Select a profile with `--profile core|standard|full`, `LYNX_TOOL_PROFILE`, or `t
 | `history(target?, days?)` | standard | From git, before an edit: how often a file or folder changes, who wrote it, the files that usually change in the same commits, and its fix commits. |
 | `change_risk(base?)` | standard | After an edit: the symbols the uncommitted changes (or a branch) touch, the code outside the change that uses them, files that usually change with them and are missing, the tests that reach them, and the change's size against recent commits. |
 | `health(target?, days?)` | full | Hotspots, code both complex and changing (commits x the square root of 1 + its branches), with how the ranking held up against the repository's own fix commits. |
+| `dead_code(target?, include_low?)` | full | Functions, methods and types nothing reaches: no call, type use or base in the graph, and the name written nowhere else in the source, docs and config included; by tier. |
 | `deep_search(queries, source?)` | full | Tries multiple query phrasings in sequence when a single `search` is weak. |
 | `find_tests_for(symbol)` | full | Tests covering a symbol directly or through the call graph. |
 | `export_graph(target, mode?)` | full | Exports a self-contained offline HTML view of a symbol's blast radius or a file hub. |

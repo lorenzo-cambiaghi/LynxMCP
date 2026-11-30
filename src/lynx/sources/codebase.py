@@ -1380,6 +1380,16 @@ class CodebaseBackend(SourceBackend):
         return hotspots(self.graph.graph, self.source_config["path"], self._git_history(),
                         target=target, days=days, limit=limit)
 
+    def dead_code(self, target: str = "", include_low: bool = False, limit: int = 100) -> dict:
+        """The code nothing reaches: no edge in the graph, its name written
+        only in its own declaration (lynx/dead_code.py)."""
+        self._before_read()
+        if self.graph is None:
+            raise ValueError(f"source {self.name!r} has no graph: dead code needs it")
+        from ..dead_code import dead_code_of
+        return dead_code_of(self.graph.graph, self.source_config, target=target,
+                            include_low=include_low, limit=limit)
+
     def history_index(self, days: int = 180) -> dict:
         """Commits per file and their authors, for the map's overlays."""
         self._before_read()

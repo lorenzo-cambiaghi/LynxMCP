@@ -117,6 +117,11 @@ TOOL_DESCRIPTIONS = {
         "your change that uses them, files that usually change with yours and are "
         "missing, and the tests that reach your change."
     ),
+    "dead_code": (
+        "Functions, methods and types nothing reaches: no call, type use or base in "
+        "the graph, and the name written nowhere else in the source, docs and config "
+        "included. Tiers: high (private), medium (public), low (a framework may call it)."
+    ),
     "health": (
         "Where the code is hardest to change safely: files both complex (branches) "
         "and changing (commits), ranked, with how the ranking held up against "
@@ -223,6 +228,9 @@ PARAM_DESCRIPTIONS = {
     "history.days": "Window for recent churn, in days.",
 
     "change_risk.base": "Branch the change left (whole branch); empty: uncommitted changes.",
+
+    "dead_code.target": "Folder to search; empty for the whole source.",
+    "dead_code.include_low": "Also list what a framework or a convention may call.",
 
     "health.target": "Folder to rank; empty for the whole source.",
     "health.days": "Window of commits, in days.",

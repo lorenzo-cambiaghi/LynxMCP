@@ -229,6 +229,18 @@ def _add_query_parsers(sub) -> None:
     sp_health.add_argument("--days", type=int, default=180, help="Window of commits (default 180).")
     sp_health.add_argument("--limit", type=int, default=20, help="How many files to list (default 20).")
 
+    sp_dead = sub.add_parser(
+        "dead-code",
+        help="Functions, methods and types nothing reaches: no edge in the graph, "
+             "the name written nowhere else in the source.",
+    )
+    sp_dead.add_argument("target", nargs="?", default="", metavar="PATH",
+                         help="Folder to search; omit for the whole source.")
+    _common(sp_dead, source_help="Codebase source with the graph.")
+    sp_dead.add_argument("--all", action="store_true",
+                         help="Also list what a framework or a naming convention may call (low).")
+    sp_dead.add_argument("--limit", type=int, default=100, help="How many symbols to list (default 100).")
+
 
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(

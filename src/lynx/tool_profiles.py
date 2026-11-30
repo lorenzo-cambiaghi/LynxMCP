@@ -42,6 +42,7 @@ ALL_TOOLS: Tuple[str, ...] = (
     "history",
     "change_risk",
     "health",
+    "dead_code",
     "feedback",
     "list_sources",
     "get_rag_status",
@@ -106,9 +107,9 @@ DEFAULT_PROFILE = "standard"
 _NEEDS_CODEBASE = frozenset({
     "find_definition", "find_usages", "find_tests_for", "find_similar",
     "describe_symbol", "impact", "repo_overview", "module_summary",
-    "export_graph", "search_diff", "history", "change_risk", "health",
+    "export_graph", "search_diff", "history", "change_risk", "health", "dead_code",
 })
-_NEEDS_GRAPH = frozenset({"graph_query", "export_graph", "health"})
+_NEEDS_GRAPH = frozenset({"graph_query", "export_graph", "health", "dead_code"})
 _NEEDS_GIT = frozenset({"search_diff", "history", "change_risk", "health"})
 
 

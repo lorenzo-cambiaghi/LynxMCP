@@ -183,6 +183,7 @@ from ._format import (
     _format_history,
     _format_change_risk,
     _format_health,
+    _format_dead_code,
 )
 
 
@@ -1009,6 +1010,26 @@ def _register_combined_tools(mcp, manager, *, has_graph: bool = False):
                 return f"Wrote self-contained graph view to {out_path} — open it in a browser."
             except Exception as e:
                 return f"Error: {e}"
+
+    # dead_code reads the graph and the source's files; no git.
+    def _has_graph(backend):
+        return _is_codebase(backend) and getattr(backend, "graph", None) is not None
+
+    if any(_has_graph(b) for b in manager.backends.values()):
+        _desc_dead = _tool_desc("dead_code")
+
+        @mcp.tool(name="dead_code", description=_desc_dead, annotations=_ANN_READ)
+        def _dead_code(
+            target: Annotated[str, Field(description=_param("dead_code.target"))] = "",
+            source: _SourceArg = None,
+            include_low: Annotated[bool, Field(description=_param("dead_code.include_low"))] = False,
+        ) -> str:
+            try:
+                src = _resolve_source(manager, source, predicate=_has_graph, kind="codebase source with the graph")
+                out = manager.dead_code(src, target, include_low=bool(include_low))
+            except Exception as e:
+                return f"Error: {e}"
+            return _format_dead_code(src, out)
 
     # search_diff only when at least one codebase source has git_integration
     # enabled — without it the diff command can't run.

@@ -259,6 +259,29 @@ def _format_history(source: str, d: dict) -> str:
     return "\n".join(lines)
 
 
+def _format_dead_code(source: str, d: dict) -> str:
+    """Render a `dead_code` answer: the symbols and files nothing reaches,
+    by tier, and what that means."""
+    head = f"dead code in {d.get('target')!r} of {source!r}"
+    syms = d.get("symbols") or []
+    counts = d.get("counts") or {}
+    if not syms:
+        return (f"{head}: nothing found. Every function and type is reached in the graph or named "
+                f"somewhere else in the source's {d.get('files_read', '?')} files.")
+    tally = ", ".join(f"{n} {k}" for k, n in counts.items())
+    lines = [f"{head}: {d.get('total')} symbols ({tally}). Nothing in the graph reaches them and their name is "
+             f"written only in their declaration, across {d.get('files_read', '?')} files of code, docs and config.",
+             "  high: private, safe to delete once read; medium: public, another project may use it; "
+             "low (with --all): a framework or a naming convention may call it."]
+    for s in syms:
+        lines.append(f"  {s['tier']:<6} {s['kind']:<8} {s['label']}  {s['file']}:{s['line']}")
+    if len(syms) < d.get("total", 0):
+        lines.append(f"  and {d['total'] - len(syms)} more")
+    for f in d.get("files") or []:
+        lines.append(f"  file {f['path']}: all its {f['symbols']} symbols, and no file imports it ({f['tier']})")
+    return "\n".join(lines)
+
+
 def _format_health(source: str, d: dict) -> str:
     """Render a `health` answer: the hotspots, and how the ranking held up
     against the repository's own bug history."""

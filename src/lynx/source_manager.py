@@ -595,6 +595,10 @@ class SourceManager:
     def history_stats(self, source: str, days: int = 180) -> dict:
         return self._require_codebase(source).history_stats(days=days)
 
+    def dead_code(self, source: str, target: str = "", include_low: bool = False, limit: int = 100) -> dict:
+        """The code nothing reaches in a codebase source."""
+        return self._require_codebase(source).dead_code(target, include_low=include_low, limit=limit)
+
     def health(self, source: str, target: str = "", days: int = 180, limit: int = 20) -> dict:
         """The hotspots of a codebase source and the check of the ranking."""
         return self._require_codebase(source).health(target, days=days, limit=limit)
