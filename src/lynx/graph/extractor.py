@@ -207,16 +207,6 @@ def _name_of(node, source: bytes) -> Optional[str]:
     return None
 
 
-def _first_keyword_child(node) -> Optional[str]:
-    """Return the first leaf-keyword type of a node (e.g. `class`, `struct`,
-    `interface`, `extension`). Used to disambiguate Kotlin/Swift grammars
-    where a single node type covers several declaration keywords."""
-    for c in node.children:
-        if not c.is_named:
-            return c.type
-    return None
-
-
 # ---------------------------------------------------------------------------
 # Import handlers (one per language family)
 # ---------------------------------------------------------------------------

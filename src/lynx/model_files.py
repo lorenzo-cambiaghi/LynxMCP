@@ -160,8 +160,3 @@ def _check(root: Path, model_name: str, *, local: bool) -> ModelFiles:
         f"model {model_name!r}: the {where} at {root} lacks "
         f"{', '.join(missing)}. {fix}"
     )
-
-
-def snapshot_is_usable(model_dir: Path) -> bool:
-    """Stdlib check shared with `config.py`: graph + tokenizer both present."""
-    return snapshot_has_runtime_files(model_dir)
