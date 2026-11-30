@@ -4,6 +4,20 @@
 
 ### Added
 
+A `health` tool (full profile), `lynx health [PATH]` and a playground panel
+rank the hotspots of a source: code files both complex and changing, scored
+as commits in a window of days times the square root of one plus their
+branches, with each file's most branched and longest function. The graph
+now counts, for every function in every language it reads, where its path
+forks (if, loops, cases, catches, ternaries, `&&`, `||` and `??`, by the
+node names tree-sitter grammars share), so graphs are rebuilt once on
+upgrade. Each answer checks the ranking on the repository itself: scored
+with the history up to 90 days ago, how many of its top 20 files had a fix
+commit since, against the share of all files that had one. On this
+repository 16 of the top 20 had one against 50% of all files (x1.6); on a
+private library of 6,800 commits, 19 of 20 against 44% of 787 files (x2.1).
+The Architecture page colours parts by the same complexity and score.
+
 The Architecture page shows the history too. *Color by* puts a bar on
 each part of a view with its value written beside it: commits in the
 last 180 days, fix commits, the bus factor (flagged when one author is
