@@ -144,9 +144,13 @@ or through others, and no other. The graph read `ProjectReference` nowhere,
 so a name could bind to a namesake in a project the build never lets the
 file see: on the private library a `content.Add(..)` in an atlas reader
 reached `BenchContent.Add` in seven benchmarks, and the global `Logbook` of
-an AOT probe hid the library's own `LogBook`. The references of a csproj
-and of the Directory.Build files above it are followed, and a project whose
-references name an MSBuild property (`$(Root)..`) keeps the lookup it had.
+an AOT probe hid the library's own `LogBook`. The references of a csproj,
+of the Directory.Build files above it and of the local files they import
+are followed, as MSBuild reads them: comments left out, attributes in any
+order, a reference under a condition counted, the project's and the file's
+own folder resolved, a shared project's `.projitems` and the folder of an
+outside file pattern linked. A project whose references or outside files
+name any other MSBuild property (`$(Root)..`) keeps the lookup it had.
 On the same library 1,414 calls, 2,626 type uses and one base went, every
 one of them into a project the caller's project does not reference, and
 900 calls, 465 type uses and one base came in their place, mostly the

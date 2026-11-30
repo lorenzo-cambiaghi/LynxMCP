@@ -160,6 +160,12 @@ def _atomic_write_json(path: Path, data) -> None:
 
 
 _MSBUILD_USING = re.compile(r'<Using\s+Include="([^"]+)"([^>]*)>')
+_XML_COMMENT = re.compile(r"<!--.*?-->", re.S)
+
+
+def _same_dir(a: str, b: str) -> bool:
+    """Two folders are one, whatever the case of the drive letter."""
+    return os.path.normcase(os.path.normpath(a)) == os.path.normcase(os.path.normpath(b))
 
 
 def msbuild_usings(project_dir: str, root: str, cache: dict | None = None) -> set:
@@ -181,11 +187,11 @@ def msbuild_usings(project_dir: str, root: str, cache: dict | None = None) -> se
                 text = Path(path).read_text(encoding="utf-8", errors="replace")
             except OSError:
                 continue
-            for include, rest in _MSBUILD_USING.findall(text):
+            for include, rest in _MSBUILD_USING.findall(_XML_COMMENT.sub("", text)):
                 found.add(include)
                 if "Alias=" in rest and "." in include:
                     found.add(include.rsplit(".", 1)[0])
-        if os.path.normpath(d) == root or os.path.dirname(d) == d:
+        if _same_dir(d, root) or os.path.dirname(d) == d:
             break
         d = os.path.dirname(d)
     if cache is not None:
@@ -193,17 +199,65 @@ def msbuild_usings(project_dir: str, root: str, cache: dict | None = None) -> se
     return found
 
 
-_MSBUILD_ITEM = re.compile(r'<(ProjectReference|Compile)\s+Include="([^"]+)"')
+_MSBUILD_ELEMENT = re.compile(r"<(ProjectReference|Compile|Import)\b([^>]*)>")
+_XML_ATTR = re.compile(r"""([\w.]+)\s*=\s*(?:"([^"]*)"|'([^']*)')""")
+_KNOWN_DIRS = re.compile(r"\$\((MSBuildThisFileDirectory|MSBuildProjectDirectory)\)", re.I)
+
+
+def _msbuild_items(path: str, project_dir: str, seen: set):
+    """(kind, value) for the ProjectReference and Compile items of an MSBuild
+    file, comments left out and attributes in any order. A path that names
+    the folder of the file it is written in, or the project's, is resolved.
+    A local Import is read in turn; a shared project's .projitems comes as
+    ("Shared", path). An Import that names another property is the SDK's or
+    the system's, and holds no project items."""
+    key = os.path.normcase(os.path.normpath(path))
+    if key in seen:
+        return
+    seen.add(key)
+    try:
+        text = Path(path).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return
+    here = os.path.dirname(path)
+
+    def expand(value: str) -> str:
+        return _KNOWN_DIRS.sub(lambda m: here + os.sep if m.group(1).lower() == "msbuildthisfiledirectory"
+                               else project_dir, value)
+
+    for kind, attrs in _MSBUILD_ELEMENT.findall(_XML_COMMENT.sub("", text)):
+        a = {k: v1 or v2 for k, v1, v2 in _XML_ATTR.findall(attrs)}
+        value = a.get("Project" if kind == "Import" else "Include")
+        if not value:
+            continue
+        value = expand(value)
+        if kind == "Import":
+            if "$(" in value or "*" in value or "Sdk" in a:
+                continue
+            target = os.path.normpath(os.path.join(here, value.replace("\\", os.sep)))
+            if target.lower().endswith(".projitems"):
+                yield "Shared", target
+            elif os.path.isfile(target):
+                yield from _msbuild_items(target, project_dir, seen)
+            continue
+        for one in value.split(";"):
+            if one.strip():
+                yield kind, one.strip()
 
 
 def msbuild_project_refs(project_dir: str, root: str):
     """What a project's code can use beyond its own folder, as its csproj and
-    the Directory.Build.props/.targets above it (up to `root`) say: the
-    folders of the projects it references, and the files outside its folder
-    it compiles as links. None when a reference names an MSBuild property
-    (`$(Root)src/X/X.csproj`): what the project sees is then unknown."""
+    the Directory.Build.props/.targets above it (up to `root`) say, with the
+    local files they import: the folders of the projects it references, and
+    the files outside its folder it compiles as links (a shared project's
+    .projitems among them; for a pattern, its folder up to the first
+    wildcard, as `folder/*`). A reference under a condition counts: the type
+    is there for some build. None when what the project sees is unknown: a
+    reference or an outside file that names an MSBuild property other than
+    the folders, or a pattern of project references."""
     refs, linked = set(), set()
-    d, root = project_dir, os.path.normpath(root)
+    seen: set = set()
+    d = project_dir
     while d:
         try:
             names = [e.path for e in os.scandir(d) if e.name.endswith(".csproj") and d == project_dir
@@ -211,22 +265,25 @@ def msbuild_project_refs(project_dir: str, root: str):
         except OSError:
             names = []
         for path in names:
-            try:
-                text = Path(path).read_text(encoding="utf-8", errors="replace")
-            except OSError:
-                continue
-            for kind, include in _MSBUILD_ITEM.findall(text):
-                if kind == "Compile" and not include.startswith(".."):
-                    continue
-                if "$(" in include or "*" in include:
-                    if kind == "ProjectReference":
-                        return None
+            for kind, include in _msbuild_items(path, project_dir, seen):
+                if kind == "Shared":
+                    linked.add(include)
                     continue
                 # An item path is the project's, wherever the line was written.
                 target = os.path.normpath(os.path.join(project_dir, include.replace("\\", os.sep)))
-                (refs if kind == "ProjectReference" else linked).add(
-                    os.path.dirname(target) if kind == "ProjectReference" else target)
-        if os.path.normpath(d) == root or os.path.dirname(d) == d:
+                if kind == "Compile":
+                    inside = os.path.normcase(target).startswith(os.path.normcase(os.path.normpath(project_dir)) + os.sep)
+                    if inside and "$(" not in include:
+                        continue
+                if "$(" in include or (kind == "ProjectReference" and ("*" in include or "?" in include)):
+                    return None
+                if kind == "ProjectReference":
+                    refs.add(os.path.dirname(target))
+                    continue
+                parts = target.split(os.sep)
+                wild = next((i for i, s in enumerate(parts) if "*" in s or "?" in s), None)
+                linked.add(target if wild is None else os.sep.join(parts[:wild] + ["*"]))
+        if _same_dir(d, root) or os.path.dirname(d) == d:
             break
         d = os.path.dirname(d)
     return refs, linked

@@ -492,3 +492,56 @@ def test_a_project_sees_only_the_projects_it_references(tmp_path):
     assert {("Run.Go", "Reader.cs"), ("Run.Go", "Log.cs")} <= used, used
     # A reference the graph cannot read leaves the project's lookup as it was.
     assert _calls(G, "Probe.Poke") == ["BenchContent.Add"]
+
+
+def _tree(root: Path, files: dict):
+    for rel, text in files.items():
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text(text, encoding="utf-8")
+
+
+def test_the_project_file_is_read_as_msbuild_reads_it(tmp_path):
+    import os
+    from lynx.graph.builder import msbuild_project_refs
+    root = tmp_path / "repo"
+    app = (
+        '<Project Sdk="Microsoft.NET.Sdk">\n'
+        "  <!-- <ProjectReference Include=\"..\\Old\\Old.csproj\" /> -->\n"
+        "  <ItemGroup>\n"
+        "    <ProjectReference Condition=\"'$(TargetFramework)'=='net8.0'\" Include=\"..\\Lib\\Lib.csproj\" />\n"
+        "    <ProjectReference Include='..\\Net\\Net.csproj;..\\Io\\Io.csproj' />\n"
+        "    <Compile Include=\"$(MSBuildThisFileDirectory)..\\Common\\Version.cs\" Link=\"Version.cs\" />\n"
+        "    <Compile Include=\"Inner\\**\\*.cs\" />\n"
+        "  </ItemGroup>\n"
+        "  <Import Project=\"$(MSBuildToolsPath)\\Microsoft.CSharp.targets\" />\n"
+        "  <Import Project=\"..\\Shared\\Shared.projitems\" Label=\"Shared\" />\n"
+        "  <Import Project=\"..\\build\\refs.props\" />\n"
+        "</Project>\n")
+    _tree(root, {
+        "src/App/App.csproj": app,
+        "src/build/refs.props": '<Project><ItemGroup><ProjectReference Include="..\\Data\\Data.csproj" /></ItemGroup></Project>\n',
+        "src/Shared/Shared.projitems": "<Project />\n",
+        "Directory.Build.props": '<Project><ItemGroup><ProjectReference Include="tools\\T.csproj" /></ItemGroup></Project>\n',
+    })
+    app_dir = str(root / "src" / "App")
+    refs, linked = msbuild_project_refs(app_dir, str(root))
+    up = lambda *p: os.path.normpath(os.path.join(str(root), *p))
+    assert refs == {up("src", "Lib"), up("src", "Net"), up("src", "Io"), up("src", "Data"), up("src", "App", "tools")}
+    assert linked == {up("src", "Common", "Version.cs"), up("src", "Shared", "Shared.projitems")}
+    # the folder above the root is not read, whatever the case of the drive letter
+    (tmp_path / "Directory.Build.props").write_text(
+        '<Project><ItemGroup><ProjectReference Include="Outside.csproj" /></ItemGroup></Project>\n', encoding="utf-8")
+    other_case = str(root)[0].swapcase() + str(root)[1:]
+    assert msbuild_project_refs(app_dir, other_case)[0] == refs
+
+
+def test_outside_files_by_pattern_link_their_folder_and_an_unknown_property_sees_everything(tmp_path):
+    import os
+    from lynx.graph.builder import msbuild_project_refs
+    root = tmp_path / "repo"
+    _tree(root, {"App/App.csproj": '<Project><ItemGroup><Compile Include="..\\Shared\\**\\*.cs" /></ItemGroup></Project>\n'})
+    assert msbuild_project_refs(str(root / "App"), str(root)) == (set(), {os.path.join(str(root), "Shared", "*")})
+    for i, item in enumerate(('<Compile Include="$(SdkDir)Source\\*.cs" />', '<ProjectReference Include="..\\*\\*.csproj" />')):
+        other = tmp_path / f"r{i}"
+        _tree(other, {"App/App.csproj": f"<Project><ItemGroup>{item}</ItemGroup></Project>\n"})
+        assert msbuild_project_refs(str(other / "App"), str(other)) is None, item
