@@ -76,6 +76,7 @@ Detects `uv`, `pipx`, `pip` and `uvx` installs and upgrades in place without tou
 | **Output** | Individual lines; you still open the file | Whole AST chunks (function or class) with symbol name and line range |
 | **Ranking** | File order on disk | Ranked by relevance; tests, data and docs ranked below production code |
 | **Structure & impact** | None: a name match doesn't show callers or subtypes | Code graph resolved from imports and declarations: callers, callees, subclasses, blast radius and tests |
+| **History** | `git log` and `git blame`, read by hand | How often each file changes, who wrote it, which files change in the same commits, its fix commits |
 | **Across sessions** | Starts from zero every time | Persistent local index; re-indexes saved files in ~2s |
 | **Beyond the current repo** | Only files in the open folder | Multiple local repos, version-pinned web docs and PDFs in one server |
 | **Trade-off** | Zero setup | One-time index build |
@@ -88,6 +89,10 @@ Detects `uv`, `pipx`, `pip` and `uvx` installs and upgrades in place without tou
 | *"Who implements `IWeapon` or inherits from `Field`?"* | Regex guesses + manual file reads to filter comments | **`graph_query`**: resolved inheritance and call edges with `file:line` |
 | *"Do we already have a helper like this?"* | Guess possible function names | **`find_similar`**: ranks existing implementations by semantic similarity |
 | *"How does this API work in the library version we ship?"* | Model memory (often outdated) | **Indexed web docs & PDFs**, cited with exact URL or page number |
+| *"What usually changes with this file, and who knows it?"* | `git log`, read commit by commit | **`history`**: files changed in the same commits, owners, bus factor and fix commits |
+| *"Did my change leave something out?"* | `git diff` and memory | **`change_risk`**: code outside the change that uses what it touched, files that usually change with it and were left out, the tests that reach it |
+| *"Where are the risky files?"* | A guess | **`health`**: complex code that changes often, checked against the repository's own fix commits, and the hotspots no test reaches |
+| *"Is this still used? Do the docs still match?"* | One name at a time | **`dead_code`** and **`doc_drift`**: what nothing reaches and nothing names, and doc links or paths that point nowhere |
 
 Built-in `grep` is still the right choice on small repos or when you already know the exact symbol name. Lynx shines on larger codebases, unfamiliar architectures, multi-repo workspaces, and library docs or PDFs the model hasn't seen.
 
@@ -118,6 +123,8 @@ lynx connect claude --url http://127.0.0.1:8791/mcp
 
 It listens on the loopback interface only, and a rebuild one session asks for does not hold up the searches of the others.
 
+Indexing can also step aside for something that wants the machine alone. Set `LYNX_PAUSE_FILE` to a path: while that file exists, embedding, graph builds and the startup load of the keyword index wait, and searches keep answering. A benchmark or a game measuring its frames gets the machine back within seconds.
+
 ---
 
 ## Visual tour
@@ -129,11 +136,17 @@ It listens on the loopback interface only, and a rebuild one session asks for do
 </p>
 
 <p align="center">
+  <img src="https://raw.githubusercontent.com/lorenzo-cambiaghi/LynxMCP/main/docs/img/manager/10-architecture.png" alt="The Architecture page of LynxManager: folders laid out by the direction of their dependencies and coloured by hotspot" width="820">
+  <br>
+  <sub>The Architecture page of LynxManager draws the code graph folder by folder, each part to the left of what it uses, with a red line where a link closes a cycle. A click shows the code behind a line; colours come from git (changes, fix commits, bus factor, hotspots) or from the tests (functions none reaches). <a href="docs/GUIDE.md#architecture">How to read it</a>.</sub>
+</p>
+
+<p align="center">
   <a href="docs/MANAGER.md">
-    <img src="https://raw.githubusercontent.com/lorenzo-cambiaghi/LynxMCP/main/docs/img/manager/tour.gif" alt="LynxManager: add a project, search it and connect your editor, in the browser" width="820">
+    <img src="https://raw.githubusercontent.com/lorenzo-cambiaghi/LynxMCP/main/docs/img/manager/tour.gif" alt="LynxManager: add a project, search it, connect your editor, then the architecture map and a change's risk, in the browser" width="820">
   </a>
   <br>
-  <sub>LynxManager in Simple mode: add a project, try a search, connect your editor. <a href="docs/MANAGER.md">The full tour</a> covers Expert mode too.</sub>
+  <sub>LynxManager: add a project, try a search, connect your editor, then the architecture map and what a change may break. <a href="docs/MANAGER.md">The full tour</a> covers every page.</sub>
 </p>
 
 ---
@@ -187,24 +200,29 @@ flowchart LR
     B --> C["bge-small<br/>ONNX embeddings"]
     B --> D["code-tokenized<br/>BM25"]
     B --> G["Code knowledge graph"]
+    A --> H["Git history<br/>local store"]
     C --> R{{"RRF fusion"}}
     D --> R
     Q(["Your query"]) --> R
     R --> RR["Optional<br/>reranker"]
     RR --> RES["Ranked code<br/>file : line : symbol"]
     G --> GT["Graph tools<br/>callers · subclasses · impact"]
+    H --> HT["Git tools<br/>history · change risk · health"]
+    G --> HT
 
     classDef store fill:#fff3e6,stroke:#e8742c,color:#24292f;
     classDef out fill:#e8742c,stroke:#e8742c,color:#fff;
-    class C,D,G store;
-    class RES,GT out;
+    class C,D,G,H store;
+    class RES,GT,HT out;
 ```
 
 - **AST chunking (20 languages):** Tree-sitter splits code along function and class boundaries, never arbitrary character windows. Supported grammars include Python, TypeScript/TSX, JavaScript, C#, C, C++, Rust, Go, Java, GDScript, Kotlin, Swift, Ruby, PHP, Lua, Scala, SQL, Bash and Objective-C.
 - **Hybrid retrieval:** Every search fuses dense ONNX embeddings (`BAAI/bge-small-en-v1.5`) with a code-tokenized BM25 index (covering bodies, symbol names and file paths) via reciprocal rank fusion, ranking production code above tests, data and docs. An optional local cross-encoder reranker is built in.
-- **Code graph:** Built from imports, declarations and call sites across files. It powers `impact`, `describe_symbol`, `find_usages`, `graph_query` and `export_graph`.
+- **Code graph:** Built from imports, declarations and call sites across files. It powers `impact`, `describe_symbol`, `find_usages`, `graph_query`, `export_graph`, `dead_code` and the Architecture page.
 - **100% local & offline:** The embedding model downloads once (with a GitHub Release fallback for firewalled or air-gapped networks). No cloud index, no telemetry, no code leaves your machine.
-- **Fast startup:** The MCP handshake completes in 1 to 2 seconds while indexes open in the background; a file watcher re-indexes saved files in ~2 seconds.
+- **Fast startup:** The MCP handshake completes in 1 to 2 seconds while indexes open in the background; a file watcher re-indexes saved files in ~2 seconds, and while it catches up each answer ends with one line that says so.
+
+In a git repository Lynx also reads the history into a small store next to the index, once in full and then only the new commits: how often each file changes, who changed it, which files change together and which commits were fixes. `history`, `change_risk` and `health` answer from it, together with the graph, and the Architecture page takes its colours from it.
 
 ---
 
@@ -239,7 +257,7 @@ Select a profile with `--profile core|standard|full`, `LYNX_TOOL_PROFILE`, or `t
 | `search_diff(query, base?)` | standard | Search scoped to files changed against a base branch, useful for code review. |
 | `history(target?, days?)` | standard | From git, before an edit: how often a file or folder changes, who wrote it, the files that usually change in the same commits, and its fix commits. |
 | `change_risk(base?)` | standard | After an edit: the symbols the uncommitted changes (or a branch) touch, the code outside the change that uses them, files that usually change with them and are missing, the tests that reach them, and the change's size against recent commits. |
-| `health(target?, days?)` | full | Hotspots, code both complex and changing (commits x the square root of 1 + its branches), with how the ranking held up against the repository's own fix commits. |
+| `health(target?, days?)` | full | Hotspots, code both complex and changing (commits x the square root of 1 + its branches), with how the ranking held up against the repository's own fix commits and which hotspots no test reaches. |
 | `doc_drift(target?, include_possible?)` | full | Docs that name what the code no longer has: links to missing files, paths that match no file and, on request, code names no code file writes. |
 | `dead_code(target?, include_low?)` | full | Functions, methods and types nothing reaches: no call, type use or base in the graph, and the name written nowhere else in the source, docs and config included; by tier. |
 | `deep_search(queries, source?)` | full | Tries multiple query phrasings in sequence when a single `search` is weak. |
@@ -262,7 +280,7 @@ Search and the code graph are also exposed over a local HTTP API (`/api/v1`) wit
 - **[DuckDB](docs/DUCKDB.md):** query Lynx directly via `read_ndjson_auto('http://127.0.0.1:8765/api/v1/search?...')` to join code relevance with git churn, logs or tickets.
 - **[Steampipe](integrations/steampipe/steampipe-plugin-lynx/):** `lynx_source`, `lynx_search` and `lynx_graph` SQL tables ([prebuilt binaries](https://github.com/lorenzo-cambiaghi/LynxMCP/releases?q=steampipe)).
 - **[GitHub Action](integrations/github-action/):** posts downstream callers and related code on pull requests.
-- **[Agent rules](integrations/agent-rules/lynx-rules.md) & [MCP recipes](docs/MCP_RECIPES.md):** drop-in `CLAUDE.md` / `AGENTS.md` pointer and workflows combining Lynx with GitHub, Sentry and Jira.
+- **[Agent rules](integrations/agent-rules/lynx-rules.md) & [MCP recipes](docs/MCP_RECIPES.md):** drop-in `CLAUDE.md` / `AGENTS.md` pointer and workflows combining Lynx with GitHub, Sentry and Jira. `lynx brief --write CLAUDE.md` adds a short map of the codebase to that file between two markers (build and test commands, the main parts from the foundations up, cycles and, with git, hotspots); a later run rewrites only what is between them.
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/lorenzo-cambiaghi/LynxMCP/main/docs/img/coral_lynx_tools.png" alt="Lynx as a provider in Coral: graph.query, search.query, search.batch and sources.list, each with its approval policy" width="820">

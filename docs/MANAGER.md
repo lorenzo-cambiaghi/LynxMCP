@@ -4,7 +4,7 @@
 
 LynxManager is the local web page that sets Lynx up without a terminal: add a project, try a search, connect your AI editor. Start it with `lynx manager ui` (or the desktop installer); it listens on `127.0.0.1` only.
 
-The pictures below were taken from the current version, on a copy of Lynx's own source as the sample project.
+The pictures below were taken from the current version, on a clone of Lynx's own repository as the sample project.
 
 ## Simple mode
 
@@ -99,14 +99,59 @@ The Graph tab asks the graph directly: callers, callees, subclasses, imports, pa
 1. the question
 2. resolved edges, with file and line
 
+### The architecture map
+
+The Architecture page draws the code graph folder by folder: here the folder that builds the graph, with the code that uses it on the left and what it uses on the right. Each part stands to the left of what it uses, and a red line marks a link that closes a cycle. Colour by reads git or the tests: here the hotspots, files both complex and often changed.
+
+<img src="img/manager/10-architecture.png" alt="The architecture map" width="900">
+
+1. which links to draw
+2. colour by git or by the tests
+3. what the colours mean
+
+### A part of the map
+
+A click on a part lists what it depends on and what uses it, with how many references each way, and its largest files or the types it defines. Its links shows the part alone with its neighbours; a click on a line lists the code behind it.
+
+<img src="img/manager/11-architecture-part.png" alt="A part of the map" width="900">
+
+1. the part, its links and its files
+
+### What git knows about a file
+
+The Git tab asks git what an agent should know before it edits a file: how often it changes, who wrote it, the files that usually change in the same commits, and its fix commits.
+
+<img src="img/manager/12-history.png" alt="What git knows about a file" width="900">
+
+1. a file or a folder
+2. churn, owners, partners, fixes
+
+### What a change may break
+
+After an edit, `change_risk` reads the uncommitted changes (or a branch against its base): the symbols they touch, the code outside the change that uses them, the files that usually change with them and were left out, the tests that reach them, and the size of the change against recent commits.
+
+<img src="img/manager/13-change-risk.png" alt="What a change may break" width="900">
+
+1. empty: the uncommitted changes
+2. what the change touches and may break
+
+### Hotspots
+
+`health` ranks the files that are both complex and often changed, and checks the ranking on the repository itself: scored with the history up to 90 days ago, how many of its top files had a fix commit since.
+
+<img src="img/manager/14-health.png" alt="Hotspots" width="900">
+
+1. a folder, or the whole source
+2. the hotspots and the check
+
 ### Doctor
 
 Doctor runs the same checks as `lynx manager doctor`: the config, the embedding model, each index and the editors connected.
 
-<img src="img/manager/10-doctor.png" alt="Doctor" width="900">
+<img src="img/manager/15-doctor.png" alt="Doctor" width="900">
 
 ### Config
 
 The raw `config.json`, with the validation the command line uses and a backup of the previous version on every save.
 
-<img src="img/manager/11-config.png" alt="Config" width="900">
+<img src="img/manager/16-config.png" alt="Config" width="900">

@@ -3,14 +3,17 @@
     python scripts/manager_guide.py            # writes docs/MANAGER.md and docs/img/manager/
     python scripts/manager_guide.py --keep     # keeps the sandbox, for a look afterwards
 
-What it does: copies Lynx's own source into a sandbox as the sample project,
-starts `lynx manager ui` on an empty config there, and walks the interface
-the way a new user would, in a headless browser: the first launch, adding
-the project, the first search, connecting an editor, then the Expert pages.
+What it does: clones Lynx's own repository into a sandbox, with its history
+and only `src/lynx` and `tests` checked out, as the sample project, starts `lynx manager
+ui` on an empty config there, and walks the interface the way a new user
+would, in a headless browser: the first launch, adding the project, the
+first search, connecting an editor, then the Expert pages, the architecture
+map and the tools that read git among them.
 Every step is a picture with numbered callouts, and the guide is written
 from the same list of scenes, so text and pictures always match the UI they
 were taken from. The Simple-mode pictures also make the tour GIF in the
-README. Run it before a release, after any change to the UI.
+README, with the architecture map and a change's risk after them. Run it
+before a release, after any change to the UI.
 
 Needs Playwright (`pip install playwright`, also in the `webdoc-js` extra).
 It drives the Edge or Chrome already installed; without either, run
@@ -19,8 +22,14 @@ It drives the Edge or Chrome already installed; without either, run
 Nothing personal reaches a picture. The manager runs with the home and
 AppData folders pointed into the sandbox, so the editor cards and indexes it
 sees are the sandbox's, never the user's. The sandbox, home and interpreter
-paths are replaced with neutral ones before each shot, and the run stops if
-a page still contains the user's name or home folder.
+paths are replaced with neutral ones before each shot, every author of the
+clone shows under one neutral name (a mailmap outside its work tree), and
+the run stops if a page still contains the user's name, home folder, or the
+name or address of an author.
+
+Indexing the sample takes some minutes of CPU. With LYNX_PAUSE_FILE set, the
+manager it starts waits while that file exists, as any Lynx does, and the
+wait for the first index does not count the time it spent waiting.
 """
 from __future__ import annotations
 
@@ -72,6 +81,7 @@ class Scene:
     callouts: List[tuple] = field(default_factory=list)
     full_page: bool = False
     in_tour: bool = False           # a frame of the README GIF
+    viewport: Optional[Tuple[int, int]] = None  # the window, when the page needs more than the default
 
 
 # --------------------------------------------------------------------------
@@ -87,6 +97,11 @@ def add_project(page, run):
     page.fill("#name-input", SOURCE)
 
 
+def _paused() -> bool:
+    flag = os.environ.get("LYNX_PAUSE_FILE", "").strip()
+    return bool(flag) and os.path.exists(flag)
+
+
 def submit_and_build(page, run):
     """Not a picture of its own: adds the project and waits for its index.
     The picture showed neutral paths, so the real folder goes back first."""
@@ -97,6 +112,10 @@ def submit_and_build(page, run):
     deadline = time.time() + 600
     last, steady = -1, 0
     while time.time() < deadline:
+        if _paused():           # the manager's indexing waits meanwhile
+            deadline += 2
+            time.sleep(2)
+            continue
         status = run.api(f"/api/sources/{SOURCE}/status") or {}
         count = status.get("chunk_count") or 0
         steady = steady + 1 if count and count == last else 0
@@ -129,6 +148,81 @@ def callers(page, run):
     page.fill("form[hx-post='/api/playground/graph_query'] input[name='symbol']", "fuse")
     page.click("form[hx-post='/api/playground/graph_query'] button[type='submit']")
     page.wait_for_selector("#graph-results *", timeout=60_000)
+
+
+def map_hotspots(page, run):
+    page.wait_for_function("document.getElementById('arch-status').style.display === 'none'", timeout=120_000)
+    page.click("[data-lines='main']")
+    page.wait_for_timeout(400)
+    page.select_option("#arch-color", "hotspot")
+    page.wait_for_function("!document.getElementById('arch-ovlegend').textContent.startsWith('Reading')",
+                           timeout=120_000)
+    page.wait_for_timeout(500)
+
+
+def map_part(page, run):
+    map_hotspots(page, run)
+    # A part's tooltip starts with its name.
+    page.evaluate("""name => { const n = [...document.querySelectorAll('.node')]
+        .find(g => g.querySelector('title') && g.querySelector('title').textContent.split('\\n')[0] === name);
+        if (!n) throw new Error('no part named ' + name);
+        n.dispatchEvent(new MouseEvent('click', {bubbles: true})); }""", "builder.py")
+    page.wait_for_selector("#arch-more *", timeout=60_000)
+    page.wait_for_timeout(500)
+
+
+def _git_tab(page, form, fields, results):
+    page.click("button[data-tab='diff']")
+    form = f"form[hx-post='/api/playground/{form}']"
+    for name, value in fields.items():
+        page.fill(f"{form} input[name='{name}']", value)
+    page.click(f"{form} button[type='submit']")
+    page.wait_for_selector(f"{results} *", timeout=180_000)
+
+
+def history(page, run):
+    _git_tab(page, "history", {"target": "src/lynx/graph/builder.py"}, "#history-results")
+
+
+def change_risk(page, run):
+    """An edit in the sandbox, left uncommitted, as an agent leaves one."""
+    path = run.project / "src" / "lynx" / "_format.py"
+    text = path.read_text(encoding="utf-8")
+    edited = text.replace("Not checked:", "Not checked yet:", 1)
+    if edited == text:
+        raise RuntimeError("change_risk scene: the line to edit is gone; pick another")
+    path.write_text(edited, encoding="utf-8")
+    # The manager watches no files (`lynx serve` does): the index is brought up
+    # to date as a user would, with the project's build.
+    run.post(f"/api/sources/{SOURCE}/build")
+    _wait_for_graph(run, path)
+    _git_tab(page, "change_risk", {}, "#risk-results")
+
+
+def _wait_for_graph(run, path):
+    """Until the build has put the file, as it is now, into the graph: the
+    answer would otherwise say the graph has not caught up with it yet."""
+    import hashlib
+    live = hashlib.sha256(path.read_bytes()).hexdigest()
+    hashes = run.root / "lynx" / "storage" / SOURCE / "graph" / "file_hashes.json"
+    key = os.path.normpath(str(path))
+    deadline = time.time() + 180
+    while time.time() < deadline:
+        if _paused():
+            deadline += 2
+        else:
+            try:
+                seen = (json.loads(hashes.read_text(encoding="utf-8")).get(key) or {}).get("sha256")
+            except (OSError, ValueError):
+                seen = None
+            if seen == live:
+                return
+        time.sleep(2)
+    raise RuntimeError("change_risk scene: the graph did not take the edit in 3 minutes")
+
+
+def health(page, run):
+    _git_tab(page, "health", {"target": "src/lynx"}, "#health-results")
 
 
 SCENES = [
@@ -206,11 +300,53 @@ SCENES = [
           "/playground", act=callers,
           callouts=[("#pg-graph-op", "the question"),
                     ("#graph-results", "resolved edges, with file and line", "top-left")]),
-    Scene("10-doctor", "expert", "Doctor",
+    Scene("10-architecture", "expert", "The architecture map",
+          "The Architecture page draws the code graph folder by folder: here the folder "
+          "that builds the graph, with the code that uses it on the left and what it uses "
+          "on the right. Each part stands to the left of what it uses, and a red line "
+          "marks a link that closes a cycle. Colour by reads git or the tests: here the "
+          "hotspots, files both complex and often changed.",
+          "/architecture?path=src/lynx/graph", act=map_hotspots, viewport=(1920, 1080), in_tour=True,
+          callouts=[("#arch-lines", "which links to draw", "above"),
+                    ("#arch-color", "colour by git or by the tests", "above"),
+                    ("#arch-ovlegend", "what the colours mean", "left")]),
+    Scene("11-architecture-part", "expert", "A part of the map",
+          "A click on a part lists what it depends on and what uses it, with how many "
+          "references each way, and its largest files or the types it defines. Its "
+          "links shows the part alone with its neighbours; a click on a line lists the "
+          "code behind it.",
+          "/architecture?path=src/lynx/graph", act=map_part, viewport=(1920, 1080), in_tour=True,
+          callouts=[("#arch-panel", "the part, its links and its files", "top-left")]),
+    Scene("12-history", "expert", "What git knows about a file",
+          "The Git tab asks git what an agent should know before it edits a file: how "
+          "often it changes, who wrote it, the files that usually change in the same "
+          "commits, and its fix commits.",
+          "/playground", act=history,
+          callouts=[("form[hx-post='/api/playground/history'] input[name='target']", "a file or a folder"),
+                    ("#history-results", "churn, owners, partners, fixes", "top-left")],
+          full_page=True),
+    Scene("13-change-risk", "expert", "What a change may break",
+          "After an edit, `change_risk` reads the uncommitted changes (or a branch "
+          "against its base): the symbols they touch, the code outside the change that "
+          "uses them, the files that usually change with them and were left out, the "
+          "tests that reach them, and the size of the change against recent commits.",
+          "/playground", act=change_risk,
+          callouts=[("form[hx-post='/api/playground/change_risk'] input[name='base']", "empty: the uncommitted changes"),
+                    ("#risk-results", "what the change touches and may break", "top-left")],
+          full_page=True, in_tour=True),
+    Scene("14-health", "expert", "Hotspots",
+          "`health` ranks the files that are both complex and often changed, and checks "
+          "the ranking on the repository itself: scored with the history up to 90 days "
+          "ago, how many of its top files had a fix commit since.",
+          "/playground", act=health,
+          callouts=[("form[hx-post='/api/playground/health'] input[name='target']", "a folder, or the whole source"),
+                    ("#health-results", "the hotspots and the check", "top-left")],
+          full_page=True),
+    Scene("15-doctor", "expert", "Doctor",
           "Doctor runs the same checks as `lynx manager doctor`: the config, the "
           "embedding model, each index and the editors connected.",
           "/doctor", full_page=True),
-    Scene("11-config", "expert", "Config",
+    Scene("16-config", "expert", "Config",
           "The raw `config.json`, with the validation the command line uses and a "
           "backup of the previous version on every save.",
           "/config", full_page=True),
@@ -229,10 +365,20 @@ class Run:
         self.config = self.root / "lynx" / "config.json"
         self.port = _free_port()
         self.ui = None
+        self.identities: List[str] = []
 
     def setup(self):
-        shutil.copytree(REPO / "src" / "lynx", self.project / "lynx",
-                        ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "static", "templates"))
+        # A clone, not a copy: the pages that read git (history, change risk,
+        # health, the map's colours) need the history. Only the code and its
+        # tests are checked out (without the tests, every hotspot read
+        # "tests reach 0 of its functions"), and the clone does not point
+        # back at this repository.
+        self.project.parent.mkdir(parents=True, exist_ok=True)
+        _git(None, "clone", "--quiet", "--no-checkout", str(REPO), str(self.project))
+        _git(self.project, "sparse-checkout", "set", "--no-cone", "/src/lynx/", "/tests/")
+        _git(self.project, "checkout", "--quiet")
+        _git(self.project, "remote", "remove", "origin")
+        self._neutral_authors()
         for d in ("home", "appdata", "localappdata"):
             (self.root / d).mkdir(parents=True, exist_ok=True)
         self.config.parent.mkdir(parents=True, exist_ok=True)
@@ -241,6 +387,22 @@ class Run:
             "storage_path": str(self.root / "lynx" / "storage"),
             "sources": {},
         }, indent=2), encoding="utf-8")
+
+    def _neutral_authors(self):
+        """Every author of the clone under one neutral name, through a
+        mailmap outside its work tree (inside, it would be a change of the
+        sample). Their real names and addresses join the forbidden words."""
+        pairs = sorted({tuple(line.split("\x1f")) for line in
+                        _git(self.project, "log", "--format=%an%x1f%ae").splitlines() if line})
+        mailmap = self.root / "mailmap"
+        mailmap.write_text("".join(f"Sam Example <sam@example.com> {name} <{email}>\n" for name, email in pairs),
+                           encoding="utf-8")
+        _git(self.project, "config", "mailmap.file", str(mailmap))
+        self.identities = sorted({x for pair in pairs for x in pair if len(x) > 2})
+        shown = {line for line in _git(self.project, "log", "--format=%aN%x1f%aE").splitlines() if line}
+        if shown != {"Sam Example\x1fsam@example.com"}:
+            raise RuntimeError(f"the mailmap left {len(shown - {'Sam Example' + chr(31) + 'sam@example.com'})} "
+                               f"author(s) under their own name")
 
     def env(self):
         env = dict(os.environ)
@@ -271,6 +433,11 @@ class Run:
                 return json.loads(r.read().decode("utf-8") or "null")
         except Exception:
             return None
+
+    def post(self, path):
+        req = urllib.request.Request(f"http://127.0.0.1:{self.port}{path}", data=b"", method="POST")
+        with urllib.request.urlopen(req, timeout=60) as r:
+            r.read()
 
     def stop(self):
         if self.ui and self.ui.poll() is None:
@@ -303,10 +470,15 @@ class Run:
     def forbidden(self):
         """Strings that must not appear in a picture: this machine's home,
         repository and sandbox paths, in every spelling a page may use."""
-        out = set()
+        out = set(self.identities)
         for path in (str(Path.home()), str(REPO), str(self.root)):
             out |= {path, path.replace("\\", "\\\\"), path.replace("\\", "/")}
         return sorted(out)
+
+
+def _git(cwd, *args) -> str:
+    return subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True,
+                          text=True, encoding="utf-8").stdout
 
 
 def _free_port():
@@ -383,6 +555,10 @@ def place_callouts(page, callouts):
     page.evaluate(CALLOUT_JS, items)
 
 
+# Where a long page's frame of the tour starts: just above its first callout.
+TOUR_TOP: dict = {}
+
+
 def shoot(page, run, scene):
     page.wait_for_load_state("networkidle")
     page.evaluate(SCRUB_JS, run.replacements())
@@ -391,6 +567,9 @@ def shoot(page, run, scene):
         raise RuntimeError(f"{scene.name}: the page still contains {leak[0]!r}: ...{leak[1]}...")
     place_callouts(page, scene.callouts)
     page.evaluate("window.scrollTo(0, 0)")
+    if scene.in_tour and scene.full_page and scene.callouts:
+        box = page.locator(scene.callouts[0][0]).first.bounding_box()
+        TOUR_TOP[scene.name] = max(0, int(box["y"]) - 90) if box else 0
     IMG.mkdir(parents=True, exist_ok=True)
     page.screenshot(path=str(IMG / f"{scene.name}.png"), full_page=scene.full_page)
 
@@ -418,8 +597,8 @@ def write_guide():
         "project, try a search, connect your AI editor. Start it with `lynx manager ui` "
         "(or the desktop installer); it listens on `127.0.0.1` only.",
         "",
-        "The pictures below were taken from the current version, on a copy of Lynx's own "
-        "source as the sample project.",
+        "The pictures below were taken from the current version, on a clone of Lynx's own "
+        "repository as the sample project.",
         "",
     ]
     for mode, heading in (("simple", "Simple mode"), ("expert", "Expert mode")):
@@ -434,16 +613,26 @@ def write_guide():
 
 
 def write_tour():
-    """The README GIF: the Simple-mode pictures, cropped to the window."""
+    """The README GIF: the Simple-mode pictures, then the architecture map
+    and what a change may break. Each is cut to its window (a long page from
+    just above its first callout) and fitted into one frame; the map, in a
+    larger window, stays on screen longer."""
     from PIL import Image
-    frames = []
+    fw, fh = 960, 960 * HEIGHT // WIDTH
+    frames, durations = [], []
     for s in (s for s in SCENES if s.in_tour):
         img = Image.open(IMG / f"{s.name}.png").convert("RGB")
-        img = img.crop((0, 0, WIDTH, min(img.height, HEIGHT)))
-        img = img.resize((960, int(img.height * 960 / WIDTH)), Image.LANCZOS)
-        frames.append(img.quantize(colors=128, method=Image.Quantize.MEDIANCUT))
+        vw, vh = s.viewport or (WIDTH, HEIGHT)
+        top = min(TOUR_TOP.get(s.name, 0), max(0, img.height - vh))
+        img = img.crop((0, top, min(img.width, vw), min(img.height, top + vh)))
+        scale = min(fw / img.width, fh / img.height)
+        img = img.resize((round(img.width * scale), round(img.height * scale)), Image.LANCZOS)
+        frame = Image.new("RGB", (fw, fh), (248, 250, 252))     # the page's own background
+        frame.paste(img, ((fw - img.width) // 2, (fh - img.height) // 2))
+        frames.append(frame.quantize(colors=128, method=Image.Quantize.MEDIANCUT))
+        durations.append(4500 if s.viewport else 2600)
     frames[0].save(IMG / "tour.gif", save_all=True, append_images=frames[1:],
-                   duration=2600, loop=0, optimize=True)
+                   duration=durations, loop=0, optimize=True)
 
 
 # --------------------------------------------------------------------------
@@ -465,6 +654,8 @@ def main():
                 ctx.add_init_script(f"localStorage.setItem('lynx_ui_mode', '{mode}')")
                 page = ctx.new_page()
                 for scene in (s for s in SCENES if s.mode == mode):
+                    w, h = scene.viewport or (WIDTH, HEIGHT)
+                    page.set_viewport_size({"width": w, "height": h})
                     page.goto(f"http://127.0.0.1:{run.port}{scene.path}")
                     page.wait_for_load_state("networkidle")
                     if scene.act:
