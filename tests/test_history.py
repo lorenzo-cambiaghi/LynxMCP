@@ -129,3 +129,53 @@ def test_the_mailmap_makes_one_author_of_two_identities(tmp_path):
     _commit(root, {"a.py": "3\n"}, "c2", who=("Ann", "ann@example.com"))
     s = _history(tmp_path, root).summary("a.py", now=NOW)
     assert [(o["author"], o["commits"]) for o in s["owners"]] == [("Bob", 2), ("Ann", 1)], s["owners"]
+
+
+def test_a_path_git_quotes_is_read_back_as_written():
+    from lynx.history import unquote_git_path
+    assert unquote_git_path(r'"caf\303\251 \"x\".py"') == 'café "x".py'
+    assert unquote_git_path("plain/path.py") == "plain/path.py"
+
+
+def test_a_rename_inside_a_folder_with_braces_of_its_own(tmp_path):
+    root = _repo(tmp_path)
+    body = "".join(f"line {i}\n" for i in range(30))
+    _commit(root, {"routes/{id}/old.ts": body}, "first", days_ago=20)
+    _commit(root, {}, "rename", mv=("routes/{id}/old.ts", "routes/{id}/new.ts"), days_ago=10)
+    assert _history(tmp_path, root).summary("routes/{id}/new.ts", now=NOW)["commits"] == 2
+
+
+def test_a_chain_of_renames_read_in_one_update_moves_each_stored_row_once(tmp_path):
+    root = _repo(tmp_path)
+    body = "".join(f"line {i}\n" for i in range(30))
+    _commit(root, {"old.py": body, "b.py": body.replace("line", "row")}, "start", days_ago=30)
+    h = _history(tmp_path, root)
+    h.update()
+    _commit(root, {}, "old becomes new", mv=("old.py", "new.py"), days_ago=20)
+    _commit(root, {}, "b takes the old name", mv=("b.py", "old.py"), days_ago=10)
+    fresh = GitHistory(root, tmp_path / "fresh" / "history.sqlite")
+    for p in ("old.py", "new.py"):
+        assert h.summary(p, now=NOW)["commits"] == fresh.summary(p, now=NOW)["commits"] == 2, p
+
+
+def test_a_git_failure_leaves_the_store_as_it_was(tmp_path, monkeypatch):
+    import sqlite3
+    root = _repo(tmp_path)
+    for i in range(3):
+        _commit(root, {"a.py": f"{i}\n"}, f"c{i}")
+    h = _history(tmp_path, root)
+    h.update()
+    _git(root, "reset", "-q", "--hard", "HEAD~1")
+    _commit(root, {"a.py": "other\n"}, "rewritten")
+    real = h._git
+
+    def failing(*args, **kw):
+        if "log" in args:
+            raise RuntimeError("git died")
+        return real(*args, **kw)
+
+    monkeypatch.setattr(h, "_git", failing)
+    with pytest.raises(RuntimeError):
+        h.update()
+    db = sqlite3.connect(str(tmp_path / "store" / "history.sqlite"))
+    assert db.execute("SELECT count(*) FROM commits").fetchone()[0] == 3, "a failed read wiped the store"

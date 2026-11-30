@@ -36,18 +36,48 @@ _SCHEMA = 1
 _SEP_RECORD, _SEP_FIELD = "\x1e", "\x1f"
 
 
+_ESCAPES = {"n": b"\n", "t": b"\t", '"': b'"', "\\": b"\\", "a": b"\a", "b": b"\b", "f": b"\f",
+            "r": b"\r", "v": b"\v"}
+_BRACE_RENAME = re.compile(r"\{([^{}]*) => ([^{}]*)\}")
+
+
+def unquote_git_path(p: str) -> str:
+    """A path as git writes it, unquoted: git puts a path with a quote, a
+    backslash or a control character between double quotes, with C escapes
+    and octal bytes (`core.quotepath=off` keeps the rest as it is)."""
+    if len(p) < 2 or p[0] != '"' or p[-1] != '"':
+        return p
+    s, out, i = p[1:-1], bytearray(), 0
+    while i < len(s):
+        c = s[i]
+        if c == "\\" and i + 1 < len(s):
+            n = s[i + 1]
+            if n in "01234567" and i + 3 < len(s) + 1 and all(x in "01234567" for x in s[i + 1:i + 4]):
+                out.append(int(s[i + 1:i + 4], 8) & 0xFF)
+                i += 4
+                continue
+            out += _ESCAPES.get(n, n.encode("utf-8"))
+            i += 2
+            continue
+        out += c.encode("utf-8")
+        i += 1
+    return out.decode("utf-8", errors="replace")
+
+
 def _rename(path: str):
     """(old, new) for a numstat path that records a rename, else None:
-    `old => new` or `src/{a => b}/f.py`."""
+    `old => new`, or `src/{a => b}/f.py` for the part that changed. The
+    braces of the rename are the pair with ` => ` inside: a path may hold
+    braces of its own (`routes/{id}/{old.ts => new.ts}`)."""
     if " => " not in path:
         return None
-    if "{" in path and "}" in path:
-        head, rest = path.split("{", 1)
-        inner, tail = rest.split("}", 1)
-        old, new = inner.split(" => ", 1)
-        return (head + old + tail).replace("//", "/"), (head + new + tail).replace("//", "/")
+    m = _BRACE_RENAME.search(path)
+    if m:
+        head, tail = path[:m.start()], path[m.end():]
+        return ((head + m.group(1) + tail).replace("//", "/"),
+                (head + m.group(2) + tail).replace("//", "/"))
     old, new = path.split(" => ", 1)
-    return old, new
+    return unquote_git_path(old), unquote_git_path(new)
 
 
 def store_for(source_storage_dir) -> Path:
@@ -101,6 +131,8 @@ class GitHistory:
         self.store_path.parent.mkdir(parents=True, exist_ok=True)
         # Several Lynx processes can serve one index (owner and followers).
         db = sqlite3.connect(str(self.store_path), timeout=30)
+        # Readers in other processes keep reading while one of them writes.
+        db.execute("PRAGMA journal_mode=WAL")
         db.executescript("""
             CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
             CREATE TABLE IF NOT EXISTS commits (id INTEGER PRIMARY KEY, hash TEXT UNIQUE, ts INTEGER,
@@ -133,14 +165,20 @@ class GitHistory:
                 # A last commit the branch no longer contains (a rebase, a
                 # checkout of another branch): read the branch again.
                 incremental = bool(last) and self._is_ancestor(last, head)
-                if not incremental:
-                    db.executescript("DELETE FROM commits; DELETE FROM changes; DELETE FROM meta;")
                 rng = f"{last}..{head}" if incremental else head
                 args = ["-c", "core.quotepath=off", "log", "--no-merges", "--numstat", "-M", "--no-color",
                         "--format=%x1e%H%x1f%at%x1f%aN%x1f%aE%x1f%s", rng]  # %aN/%aE: .mailmap merges identities
                 if self._prefix:  # from the top: git runs in the source folder
                     args += ["--", f":(top){self._prefix}"]
-                read = self._ingest(db, self._git(*args), incremental)
+                # git first: if it fails, the store keeps what it had. Then the
+                # wipe and the new rows in one transaction, taken before any
+                # write, so another process never sees, nor commits, half.
+                out = self._git(*args)
+                db.execute("BEGIN IMMEDIATE")
+                if not incremental:
+                    for table in ("commits", "changes", "meta"):
+                        db.execute(f"DELETE FROM {table}")
+                read = self._ingest(db, out, incremental)
                 db.execute("INSERT OR REPLACE INTO meta VALUES ('head', ?)", (head,))
                 db.execute("INSERT OR REPLACE INTO meta VALUES ('schema', ?)", (str(_SCHEMA),))
                 db.execute("INSERT OR REPLACE INTO meta VALUES ('prefix', ?)", (self._prefix,))
@@ -178,7 +216,8 @@ class GitHistory:
                     alias[old] = cur
                     path = cur
                 else:
-                    path = alias.get(cols[2], cols[2])
+                    plain = unquote_git_path(cols[2])
+                    path = alias.get(plain, plain)
                 rows.append((path, added, deleted))
             who = email.strip().lower() or "name:" + " ".join(name.lower().split())
             key = hashlib.sha1(who.encode("utf-8")).hexdigest()[:12]
@@ -190,8 +229,13 @@ class GitHistory:
                 db.executemany("INSERT INTO changes VALUES (?, ?, ?, ?)", [(cid, p, a, d) for p, a, d in rows])
                 read += 1
         if incremental and alias:
-            for old, new in alias.items():
-                db.execute("UPDATE changes SET path = ? WHERE path = ? AND commit_id <= ?", (new, old, before))
+            # Through names no path can have, so that a chain (b -> old while
+            # old -> new) or a swap moves each stored row once.
+            items = list(alias.items())
+            for i, (old, _) in enumerate(items):
+                db.execute("UPDATE changes SET path = ? WHERE path = ? AND commit_id <= ?", (f"\x00{i}", old, before))
+            for i, (_, new) in enumerate(items):
+                db.execute("UPDATE changes SET path = ? WHERE path = ?", (new, f"\x00{i}"))
         return read
 
     # ------------------------------------------------------------------
