@@ -787,31 +787,37 @@ class GraphLayer:
                 methods.setdefault(tk, {}).setdefault(leaf, []).append(v)
                 if vn.get("extends"):
                     ext.setdefault(leaf, []).append(v)
-        bases = {}
+        bases, interfaces = {}, set()
         for u, v, d in self._graph.edges(data=True):
             if d.get("relation") == "inherits":
                 bases.setdefault(self._type_key(u), set()).add(self._type_key(v))
-        return {"owner": owner, "methods": methods, "ext": ext, "bases": bases,
+                if (self._nodes_by_id.get(v) or {}).get("subkind") == "interface_declaration":
+                    interfaces.add(self._type_key(v))
+        return {"owner": owner, "methods": methods, "ext": ext, "bases": bases, "interfaces": interfaces,
                 "usings": self._csharp_usings(), "chains": {}}
 
     def _type_chain(self, start: list, cs: dict) -> list:
-        """The types a member lookup walks: the given ones, then their bases,
-        nearest first (ten levels at most)."""
+        """The types a member lookup walks: the given ones, then their base
+        classes, nearest first, then the interfaces they implement (ten
+        levels at most), in the same order on every run. A class's member
+        is the one a call binds to, not the interface's it implements:
+        bases kept in a set made that a coin toss between two processes."""
         key = tuple(start)
         if key in cs["chains"]:
             return cs["chains"][key]
-        out, seen, level = [], set(), list(start)
+        out, later, seen, level = [], [], set(), list(start)
         for _ in range(10):
             nxt = []
             for tk in level:
                 if tk in seen:
                     continue
                 seen.add(tk)
-                out.append(tk)
-                nxt.extend(cs["bases"].get(tk, ()))
+                (later if tk in cs.get("interfaces", ()) and tk not in start else out).append(tk)
+                nxt.extend(sorted(cs["bases"].get(tk, ())))
             if not nxt:
                 break
             level = nxt
+        out += later
         cs["chains"][key] = out
         return out
 
@@ -840,9 +846,16 @@ class GraphLayer:
                      if (self._nodes_by_id.get(c) or {}).get("kind") == "class"
                      and (self._nodes_by_id.get(c) or {}).get("subkind") not in CSHARP_NAMESPACE_KINDS]
             if types and owner is not None:
-                types = self._csharp_base_candidates({"child": owner, "base_name": rc.get("recv_type"),
+                found = self._csharp_base_candidates({"child": owner, "base_name": rc.get("recv_type"),
                                                       "qualifier": rc.get("recv_qualifier")},
                                                      file_path, types, cs["usings"])
+                if not found and recv == "chain" and rc.get("recv_qualifier"):
+                    # `Map.Definitions.Layer()`: no type Definitions under a
+                    # `Map`, so Map is a property and Definitions one of its
+                    # own type's name, as C# code so often names them.
+                    found = self._csharp_base_candidates({"child": owner, "base_name": rc.get("recv_type")},
+                                                         file_path, types, cs["usings"])
+                types = found
             start = sorted({self._type_key(t) for t in types})
         targets = []
         if start:
@@ -867,13 +880,21 @@ class GraphLayer:
                         targets = cs["methods"].get(self._type_key(o), {}).get(name) or []
                         if targets:
                             break
+        if not start and recv == "type" and rc.get("recv_type"):
+            # `m.Right()` on a `Matrix4x4 m`: a type outside the codebase has
+            # none of its members here, but an extension method on it, in a
+            # namespace the file sees, is the codebase's.
+            tname = rc["recv_type"].lower()
+            visible = self._csharp_visible(owner, file_path, cs)
+            targets = [f for f in cs["ext"].get(name, ())
+                       if ((self._nodes_by_id.get(f) or {}).get("extends") or "").lower() == tname
+                       and not (self._nodes_by_id.get(f) or {}).get("extends_generic")
+                       and (self._nodes_by_id.get(cs["owner"].get(f)) or {}).get("namespace", "") in visible]
         if not start and (recv in ("unknown", "chain") or (recv in ("self", "this") and owner is None)):
             # (A `Type.Foo()` on a type the codebase does not declare, such
             # as xUnit's `Assert` or `string`, is that type's: no edge. A
             # chain that names no type is a static property: unknown.)
-            ns = (self._nodes_by_id.get(owner) or {}).get("namespace", "") if owner else ""
-            parts = ns.split(".") if ns else []
-            visible = {".".join(parts[:i]) for i in range(len(parts) + 1)} | cs["usings"].get(file_path, set())
+            visible = self._csharp_visible(owner, file_path, cs)
             cands = [f for f in (self._symbol_index.get(name) or [])
                      if f in cs["owner"] and (self._nodes_by_id.get(cs["owner"][f]) or {}).get("namespace", "") in visible]
             if len({self._type_key(cs["owner"][f]) for f in cands}) == 1:
@@ -892,6 +913,13 @@ class GraphLayer:
             })
             added += 1
         return added
+
+    def _csharp_visible(self, owner, file_path: str, cs: dict) -> set:
+        """The namespaces a C# file sees unqualified from inside `owner`: the
+        enclosing ones, the global namespace and what the file's usings bring."""
+        ns = (self._nodes_by_id.get(owner) or {}).get("namespace", "") if owner else ""
+        parts = ns.split(".") if ns else []
+        return {".".join(parts[:i]) for i in range(len(parts) + 1)} | cs["usings"].get(file_path, set())
 
     def _resolve_csharp_type_ref(self, rc: dict, file_path: str, cs: dict, owner) -> int:
         """`new T()`, `typeof(T)`, a generic argument, a parameter, return,
@@ -1112,7 +1140,31 @@ class GraphLayer:
                 if inner:
                     return inner
                 scope = scope.rsplit(".", 1)[0] if "." in scope else ""
-        same = [c for c in candidates if (self._nodes_by_id.get(c) or {}).get("file") == file_path]
+            # A type nested in a base of the referring type is a member it inherits.
+            bases = [self._nodes_by_id.get(b) or {} for _, b, d in self._graph.out_edges(ri["child"], data=True)
+                     if d.get("relation") == "inherits"] if ri["child"] in self._graph else []
+            inner = [c for c in candidates if any(outer(c) == b.get("label") and ns_of(c) == b.get("namespace", "")
+                                                  for b in bases)]
+            if inner:
+                return inner
+        def nested(c):
+            key = self._type_key(c)
+            return len(key) == 2 and "." in key[1]
+
+        def imported(c):
+            # A nested type is seen where its outer type is imported: by
+            # `using static Outer;`, or an alias to it (`using Rig = Outer.Rig;`).
+            if not nested(c):
+                return ns_of(c) in usings.get(file_path, set())
+            ns_c, name = self._type_key(c)
+            return f"{ns_c}.{name.rsplit('.', 1)[0]}".lstrip(".") in usings.get(file_path, set())
+
+        if not q:
+            # Past its outer types and their bases, a nested type is not seen
+            # by its simple name: a test's `Session` is the library's, not
+            # the `Session` nested in another test class of its namespace.
+            candidates = [c for c in candidates if not nested(c) or imported(c)]
+        same = [c for c in candidates if (self._nodes_by_id.get(c) or {}).get("file") == file_path and not nested(c)]
         if same and not q:
             return same
         parts = ns.split(".") if ns else []
@@ -1128,10 +1180,10 @@ class GraphLayer:
         # what a `using` brings in: `[AddComponentMenu]` in a namespace with
         # its own attribute is that one, whatever `using Game.Data;` adds.
         for i in range(len(parts), -1, -1):
-            here = [c for c in candidates if ns_of(c) == ".".join(parts[:i])]
+            here = [c for c in candidates if ns_of(c) == ".".join(parts[:i]) and not nested(c)]
             if here:
                 return here
-        return [c for c in candidates if ns_of(c) in usings.get(file_path, set())]
+        return [c for c in candidates if imported(c)]
 
     def _resolve_raw_inherits(self, only_names: "set | None" = None) -> int:
         """Walk every raw_inherit and emit `inherits` edges using the same

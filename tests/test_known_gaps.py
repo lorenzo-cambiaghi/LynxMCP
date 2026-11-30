@@ -10,6 +10,8 @@ to drop its marker here, and from then on the test guards the fix.
   T3  a Python base class is resolved through the file's imports, not linked
       to every class with that name
   T6  every script suite (the files conftest keeps out of pytest) runs in CI
+  T10 a C# extension on a type outside the codebase is bound when called on
+      a subtype of it (an Avalonia `Panel` for a `this Control`)
 """
 from __future__ import annotations
 
@@ -140,3 +142,31 @@ def test_t3_csharp_base_resolved_through_using(tmp_path):
              if d.get("relation") == "inherits" and (G.nodes[u].get("label") or "").endswith("Mid")]
     assert len(bases) == 1, bases
     assert bases[0][0].replace("\\", "/").endswith("/Util/Base.cs") and bases[0][1] != "ambiguous", bases
+
+
+# T10. Seen on a private library: `root.Q<Button>("Play")` on a `Panel`, with
+# `Q<T>(this Control root)` in the tests. Panel derives from Control in
+# Avalonia, which the graph does not hold, so the extension of Control is not
+# found from a Panel. Before 2026-11-29 `root` (a `var`) had no type and the
+# one visible `Q` was taken; binding any visible extension by name brings
+# back LINQ's `First` and `Where` landing on the codebase's namesakes.
+@pytest.mark.xfail(strict=True, reason="T10: no hierarchy of the types outside the codebase")
+def test_t10_an_extension_of_an_outside_base_binds_on_its_subtype(tmp_path):
+    code = tmp_path / "code"
+    files = {
+        "Ui/Fixtures.cs": ("using Avalonia.Controls;\nnamespace Ui.Tests;\n"
+                           "internal static class Fixtures { public static T Q<T>(this Control root, string n) where T : Control => default!; }\n"),
+        "Ui/BinderTests.cs": ("using Avalonia.Controls;\nnamespace Ui.Tests;\npublic class BinderTests {\n"
+                              "  static Panel Document() => new Panel();\n"
+                              "  public void Wires() { var root = Document(); root.Q<Button>(\"Play\"); }\n}\n"),
+    }
+    for rel, text in files.items():
+        (code / rel).parent.mkdir(parents=True, exist_ok=True)
+        (code / rel).write_text(text, encoding="utf-8")
+    from lynx.graph import GraphLayer
+    layer = GraphLayer(storage_dir=tmp_path / "graph", codebase_path=code, supported_extensions=[".cs"])
+    layer.rebuild(force=True)
+    G = layer._graph
+    calls = sorted(G.nodes[v].get("label") for u, v, d in G.edges(data=True)
+                   if d.get("relation") == "calls" and G.nodes[u].get("label") == "BinderTests.Wires")
+    assert "Fixtures.Q" in calls, calls

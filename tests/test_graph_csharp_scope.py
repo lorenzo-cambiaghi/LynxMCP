@@ -119,6 +119,163 @@ def test_a_pattern_variable_has_the_type_it_was_tested_from(tmp_path):
     assert ("Shell", "IHost") in _uses(G), "a property typed Docking.IHost uses IHost"
 
 
+def test_an_extension_on_a_type_outside_the_codebase_binds_from_a_typed_receiver(tmp_path):
+    # Seen on a real library: `place.Right()` on a Matrix4x4 went to no edge,
+    # so the extension class was "used by nothing". `place` is a `var` taken
+    # from a method of the type; `param` and `_field` are written Matrix4x4.
+    # A Right of the codebase's own Rect, visible too, is not the matrix's;
+    # the Vector3 receiver and the extension of a namespace the file does
+    # not import bind to nothing.
+    G = _graph(tmp_path, {
+        "Geo/Rect.cs": "namespace Geo;\npublic class Rect { public float Right() => 0; public float Up() => 0; }\n",
+        "Far/Axes.cs": ("using System.Numerics;\nnamespace Far;\n"
+                        "public static class FarAxes { public static Vector3 Back(this Matrix4x4 m) => default; }\n"),
+        "App/Preview.cs": ("using System.Numerics;\nusing Geo;\nnamespace App;\npublic class Preview {\n"
+                           "  internal static Matrix4x4 PlaceOf(int e) => default;\n"
+                           "  Matrix4x4 _field;\n"
+                           "  public void Draw(Matrix4x4 param, Vector3 v) {\n"
+                           "    var place = PlaceOf(1);\n    place.Right();\n    param.Up();\n"
+                           "    _field.Forward();\n    v.Right();\n    param.Back();\n  }\n}\n"
+                           "internal static class MatrixAxes {\n"
+                           "  public static Vector3 Right(this in Matrix4x4 m) => default;\n"
+                           "  public static Vector3 Up(this in Matrix4x4 m) => default;\n"
+                           "  public static Vector3 Forward(this Matrix4x4 m) => default;\n}\n"),
+    })
+    assert _calls(G, "Preview.Draw") == ["MatrixAxes.Forward", "MatrixAxes.Right", "MatrixAxes.Up", "Preview.PlaceOf"]
+
+
+def test_a_generic_extension_is_no_extension_of_a_type_named_t(tmp_path):
+    # Seen on a real library: `pass.Schedule(n, batch)` on a `T pass` went to
+    # every `Schedule<T>(this T job)` the file sees, by the letter T alone.
+    # Which one applies is in their `where` constraints, not in a name.
+    G = _graph(tmp_path, {
+        "Jobs/Jobs.cs": ("namespace Jobs;\npublic interface IJob { }\npublic interface IJobFor { }\n"
+                         "public static class IJobExtensions { public static void Schedule<T>(this T job) where T : struct, IJob { } }\n"
+                         "public static class IJobForExtensions {\n"
+                         "  public static void Schedule<T>(this T job, int n, int batch) where T : struct, IJobFor { }\n}\n"),
+        "Mesh/Simplify.cs": ("using Jobs;\nnamespace Mesh;\npublic static class Simplify {\n"
+                             "  static void For<T>(int n, T pass) where T : struct, IJobFor { pass.Schedule(n, 64); }\n}\n"),
+    })
+    assert _calls(G, "Simplify.For") == []
+
+
+def test_a_var_takes_no_type_from_overloads_that_return_different_ones(tmp_path):
+    # `Make(1)` and `Make("a")` return Server and Pump: `x` has no one type,
+    # and `x.Poll()` stays unbound rather than picking one of them.
+    G = _graph(tmp_path, {
+        "Net/Server.cs": "namespace Net;\npublic class Server { public void Poll() { } }\n",
+        "Net/Pump.cs": "namespace Net;\npublic class Pump { public void Poll() { } }\n",
+        "Net/Maker.cs": ("namespace Net;\npublic class Maker {\n  Server Make(int a) => null;\n  Pump Make(string a) => null;\n"
+                         "  public void Go() { var x = Make(1); x.Poll(); }\n}\n"),
+    })
+    assert "Server.Poll" not in _calls(G, "Maker.Go") and "Pump.Poll" not in _calls(G, "Maker.Go")
+
+
+def test_a_var_from_a_generic_method_takes_no_type_parameter_for_a_type(tmp_path):
+    # `Read<GraphDef>(..)` returns T: `def` is a GraphDef, not a "T", and
+    # `def.Attach()` is still the one Attach the file sees.
+    G = _graph(tmp_path, {
+        "Graphs/GraphDef.cs": "namespace Graphs;\npublic class GraphDef { public GraphDef Attach() => this; }\n",
+        "Graphs/GraphJson.cs": ("namespace Graphs;\npublic static class GraphJson {\n"
+                                "  static T Read<T>(string json) where T : new() => new T();\n"
+                                "  public static GraphDef Load(string json) { var def = Read<GraphDef>(json); return def.Attach(); }\n}\n"),
+    })
+    assert _calls(G, "GraphJson.Load") == ["GraphDef.Attach", "GraphJson.Read"]
+
+
+def test_a_type_nested_in_another_class_does_not_hide_the_one_a_using_brings(tmp_path):
+    # Seen on a real library: a test of the namespace nests a stand-in
+    # `Session` in another test class; `Session` in a test file of that
+    # namespace is the library's, which `using Net.Sessions;` brings, for a
+    # receiver as for a base. A type nested in a base is the derived type's own.
+    G = _graph(tmp_path, {
+        "Net/Session.cs": "namespace Net.Sessions;\npublic sealed class Session { public void TransitionTo(int s) { } }\n",
+        "Tests/Crypto.cs": ("namespace Net.Tests;\npublic class CryptoTests {\n"
+                            "  sealed class Session { public void TransitionTo(int s) { } }\n}\n"),
+        "Tests/States.cs": ("using Net.Sessions;\nnamespace Net.Tests;\npublic class StateTests {\n"
+                            "  static Session NewSession() => null;\n"
+                            "  public void Moves() { var s = NewSession(); s.TransitionTo(1); }\n}\n"),
+        "Tests/Base.cs": ("namespace Net.Tests;\npublic class Fixture { public class Probe { public void Go() { } } }\n"
+                          "public class Uses : Fixture { Probe _p; public void Run() { _p.Go(); } }\n"),
+    })
+    assert _calls(G, "StateTests.Moves") == ["Session.TransitionTo", "StateTests.NewSession"]
+    assert _bases(G, "Uses") == [("Fixture", "resolved")]
+    assert _calls(G, "Uses.Run") == ["Fixture.Probe.Go"]
+
+
+def test_a_nested_type_is_seen_through_an_alias_a_using_static_or_its_outer_name(tmp_path):
+    # Seen on a real library: test files share a fixture nested in another
+    # test class, by `using Rig = ...Tests.Rig;` or `using static
+    # ...TicketLimitsTests;`, and a format writes `ProbeFile.Crc32C.Of(..)`.
+    G = _graph(tmp_path, {
+        "Tests/Flush.cs": ("namespace Net.Tests;\npublic sealed class FlushTests {\n"
+                           "  internal sealed class Rig { public void Pump() { } }\n}\n"),
+        "Tests/Limits.cs": ("namespace Net.Tests;\npublic sealed class LimitsTests {\n"
+                            "  internal sealed class Recorder { public void Enqueue() { } }\n}\n"),
+        "Tests/Other.cs": ("using Rig = Net.Tests.FlushTests.Rig;\nusing static Net.Tests.LimitsTests;\nnamespace Net.Tests.More;\n"
+                           "public sealed class OtherTests {\n"
+                           "  public void Go(Rig rig, Recorder inner) { rig.Pump(); inner.Enqueue(); }\n}\n"),
+        "Probes/ProbeFile.cs": ("namespace Probes;\npublic static class ProbeFile {\n"
+                                "  public static class Crc32C { public static uint Of(uint c) => c; }\n}\n"),
+        "Probes/Writer.cs": "namespace Probes;\npublic static class Writer { public static uint Sum() => ProbeFile.Crc32C.Of(0); }\n",
+        "Probes/Shape.cs": "namespace Probes;\npublic static class Shape { public static int Of(int x) => x; }\n",
+        # `Map.Definitions.Layer()`: Map a property of a partial type, declared
+        # in another file, and Definitions a property named after its type
+        "Maps/Definitions.cs": "namespace Maps;\npublic class Definitions { public int Layer(int id) => id; }\n",
+        "Maps/Grid.cs": "namespace Maps;\npublic class Grid { public int Layer(int id) => id; }\n",
+        "Maps/Editor.cs": "namespace Maps;\npublic partial class Editor { public Level Map { get; } }\npublic class Level { public Definitions Definitions { get; } }\n",
+        "Maps/Editor.Bake.cs": "namespace Maps;\npublic partial class Editor { public int Bake() => Map.Definitions.Layer(1); }\n",
+    })
+    assert _calls(G, "OtherTests.Go") == ["FlushTests.Rig.Pump", "LimitsTests.Recorder.Enqueue"]
+    assert _calls(G, "Writer.Sum") == ["ProbeFile.Crc32C.Of"]
+    assert _calls(G, "Editor.Bake") == ["Definitions.Layer"]
+
+
+CLASS_OVER_INTERFACE = {
+    "Ui/ISource.cs": "namespace Ui;\npublic interface ISource { void SetFrame(int f); }\n",
+    "Tests/Keys.cs": ("using Ui;\nnamespace Tests;\npublic class KeysTests {\n"
+                      "  private class Keys : ISource { public void SetFrame(int f) { } }\n"
+                      "  private sealed class Scrubbed : Keys, ISource { public void Scrub(int f) { SetFrame(f); } }\n}\n"),
+}
+
+
+def test_a_class_member_wins_over_the_interface_it_implements(tmp_path):
+    # Seen on a real library: `SetFrame(f)` in a type deriving from `Keys`
+    # and naming `ISource` again went to Keys.SetFrame in one process and to
+    # ISource.SetFrame in the next, by the order of a set. C# binds the class's.
+    G = _graph(tmp_path, CLASS_OVER_INTERFACE)
+    assert _calls(G, "KeysTests.Scrubbed.Scrub") == ["KeysTests.Keys.SetFrame"]
+
+
+def test_the_class_over_interface_choice_holds_for_every_hash_seed(tmp_path):
+    import subprocess
+    import sys
+    import textwrap
+    script = tmp_path / "seed.py"
+    script.write_text(textwrap.dedent(f"""
+        import sys
+        from pathlib import Path
+        sys.path.insert(0, {str(Path(__file__).resolve().parents[1] / "src")!r})
+        from lynx.graph import GraphLayer
+        code = Path(sys.argv[1]) / "code"
+        for rel, text in {CLASS_OVER_INTERFACE!r}.items():
+            (code / rel).parent.mkdir(parents=True, exist_ok=True)
+            (code / rel).write_text(text, encoding="utf-8")
+        layer = GraphLayer(storage_dir=Path(sys.argv[1]) / "graph", codebase_path=code, supported_extensions=[".cs"])
+        layer.rebuild(force=True)
+        G = layer._graph
+        print(sorted(G.nodes[v]["label"] for u, v, d in G.edges(data=True)
+                     if d.get("relation") == "calls" and G.nodes[u].get("label") == "KeysTests.Scrubbed.Scrub"))
+    """), encoding="utf-8")
+    seen = set()
+    for seed in range(6):
+        run = tmp_path / f"s{seed}"
+        out = subprocess.run([sys.executable, str(script), str(run)], capture_output=True, text=True,
+                             env={**__import__("os").environ, "PYTHONHASHSEED": str(seed)}, check=True)
+        seen.add(out.stdout.strip().splitlines()[-1])
+    assert seen == {"['KeysTests.Keys.SetFrame']"}
+
+
 def test_an_inherited_method_is_found_in_the_base(tmp_path):
     # Bases are resolved before calls: `base.Start()`, `BaseOnly()` and
     # `_child.BaseOnly()` all live in BaseServer.

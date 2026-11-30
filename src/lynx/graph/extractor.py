@@ -2058,6 +2058,10 @@ def _cs_declared_types(fn_node, source: bytes, members: dict) -> dict:
                 if found is None:
                     made = next((c for c in d.named_children if c.type == "object_creation_expression"), None)
                     found = _cs_written_type(made.child_by_field_name("type"), source) if made is not None else None
+                if found is None:
+                    # `var place = PlaceOf(..)`: what a method of the type returns
+                    made = next((c for c in d.named_children if c.type == "invocation_expression"), None)
+                    found = members.get(f"{_cs_own_callee(made, source)}()") if made is not None else None
                 if name is not None and found:
                     out[_text(name, source)] = found
         elif t == "foreach_statement":
@@ -2083,9 +2087,33 @@ def _cs_declared_types(fn_node, source: bytes, members: dict) -> dict:
     return out
 
 
+def _cs_own_callee(call, source: bytes) -> Optional[str]:
+    """The method a C# call names on its own type: `PlaceOf` of `PlaceOf(..)`,
+    `this.PlaceOf(..)` and `PlaceOf<T>(..)`. None for a call on anything else."""
+    fn = call.child_by_field_name("function")
+    if fn is not None and fn.type == "member_access_expression":
+        expr = fn.child_by_field_name("expression")
+        if expr is None or _text(expr, source).strip() != "this":
+            return None
+        fn = fn.child_by_field_name("name")
+    if fn is not None and fn.type in ("identifier", "generic_name"):
+        return _cs_type_name(fn, source)
+    return None
+
+
+def _cs_type_params(node, source: bytes) -> set:
+    """The type parameters a C# type or method declares: {T, TKey} of
+    `Map<TKey, T>`."""
+    plist = next((c for c in node.children if c.type == "type_parameter_list"), None)
+    return {_text(n, source).strip() for c in (plist.named_children if plist is not None else ())
+            for n in ([c.child_by_field_name("name")] if c.child_by_field_name("name") is not None
+                      else [x for x in c.named_children if x.type == "identifier"][:1])}
+
+
 def _cs_member_types(fn_node, source: bytes, cache: dict) -> dict:
     """Fields, properties and primary-constructor parameters of the type that
-    encloses a C# method, by name."""
+    encloses a C# method, by name; and what its methods return, as `Name()`
+    (overloads that return different types are left out)."""
     p = fn_node.parent
     while p is not None and p.type not in _CS_TYPE_DECLS:
         p = p.parent
@@ -2117,6 +2145,20 @@ def _cs_member_types(fn_node, source: bytes, cache: dict) -> dict:
                         name = d.child_by_field_name("name") if d.type == "variable_declarator" else None
                         if name is not None and tn:
                             out[_text(name, source)] = tn
+    # A method that returns a type parameter (`T Read<T>()`, or the `T` of a
+    # generic type) gives its caller whatever it was asked for: no one type.
+    own_params = _cs_type_params(p, source)
+    returns = {}
+    for c in p.children:
+        for m in (c.named_children if c.type == "declaration_list" else ()):
+            name = m.child_by_field_name("name") if m.type == "method_declaration" else None
+            if name is not None:
+                tn = _cs_written_type(m.child_by_field_name("returns"), source)
+                returns.setdefault(_text(name, source), set()).add(
+                    None if tn in own_params | _cs_type_params(m, source) else tn)
+    for name, types in returns.items():
+        if len(types) == 1 and None not in types:
+            out[f"{name}()"] = next(iter(types))
     cache[p.start_byte] = out
     return out
 
@@ -2273,7 +2315,7 @@ def _cs_receiver(call_node, source: bytes, declared: dict) -> tuple:
         # `Splines.SplineEditing.Edited()`: a qualified type, or a static
         # property (`Engine.Instance.Do()`); the resolver tries the type.
         if re.fullmatch(r"[A-Z]\w*(\.[A-Z]\w*)+", text) and text.split(".", 1)[0] not in declared:
-            return ("chain", text.rsplit(".", 1)[1])
+            return ("chain", text)               # `ProbeFile.Crc32C`: Crc32C, qualified by ProbeFile
     if expr.type == "generic_name":
         return ("static", _cs_type_name(expr, source) or text)
     return ("unknown",)
@@ -2328,7 +2370,7 @@ def _walk_calls(node, caller_id: str, rules: LangGraphRules, source: bytes,
                         "recv": recv[0],
                     }
                     if len(recv) > 1 and recv[1]:
-                        q, _, simple = recv[1].rpartition(".") if recv[0] == "type" else ("", "", recv[1])
+                        q, _, simple = recv[1].rpartition(".") if recv[0] in ("type", "chain") else ("", "", recv[1])
                         rc["recv_type"] = simple
                         if q:
                             rc["recv_qualifier"] = q
@@ -2400,6 +2442,10 @@ def _cs_method_facts(fn, source: bytes, extends: Optional[str] = None) -> dict:
         first = next((p for p in (plist.named_children if plist is not None else ()) if p.type == "parameter"), None)
         if first is not None and any(c.type == "modifier" and _text(c, source) == "this" for c in first.children):
             extends = _cs_type_name(first.child_by_field_name("type"), source)
+            # `Schedule<T>(this T job) where T : IJobFor`: it extends what its
+            # constraints admit, not a type named T
+            if extends and extends in _cs_type_params(fn, source):
+                out["extends_generic"] = True
     if extends:
         out["extends"] = extends
     return out
