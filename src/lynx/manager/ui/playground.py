@@ -25,6 +25,7 @@ from ..._format import (
     _format_deep_response,
     _format_change_risk,
     _format_describe_symbol,
+    _format_health,
     _format_history,
     _format_impact,
     _format_module_summary,
@@ -444,6 +445,14 @@ def _register_playground_routes(app) -> None:
         if err: return err
         return _tool_text(
             lambda: _format_change_risk(source, mgr.change_risk(source, base=base.strip() or None)),
+        )
+
+    @app.post("/api/playground/health")
+    def pg_health(source: str = Form(...), target: str = Form(""), days: int = Form(180)):
+        mgr, err = _mgr_or_err()
+        if err: return err
+        return _tool_text(
+            lambda: _format_health(source, mgr.health(source, target, days=max(1, int(days)))),
         )
 
     @app.post("/api/playground/repo_overview")

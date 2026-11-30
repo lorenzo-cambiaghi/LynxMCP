@@ -2321,6 +2321,44 @@ def _cs_receiver(call_node, source: bytes, declared: dict) -> tuple:
     return ("unknown",)
 
 
+# The node types where a function's path through the code forks, by the names
+# tree-sitter grammars give them (one set for every language: the names are
+# shared, `if_statement` in Python, JavaScript, C# and Java alike). Cyclomatic
+# complexity is one more than their count, as lizard and the like reckon it.
+BRANCH_TYPES = frozenset({
+    "if_statement", "elif_clause", "if_expression", "if_let_expression", "else_if_clause",
+    "for_statement", "for_in_statement", "foreach_statement", "enhanced_for_statement",
+    "for_expression", "for_range_loop", "for_in_clause",
+    "while_statement", "while_expression", "do_statement", "loop_expression",
+    "case_clause", "switch_case", "switch_section", "case_statement", "match_arm", "when_entry",
+    "expression_case", "type_case", "communication_case", "switch_expression_arm",
+    "catch_clause", "except_clause", "rescue",
+    "conditional_expression", "ternary_expression", "guard_statement",
+    "boolean_operator",
+})
+_SHORT_CIRCUIT = frozenset({"&&", "||", "and", "or", "??"})
+
+
+def _branches(body, own: set) -> int:
+    """Where a function body forks: the branch nodes above, and each `&&`,
+    `||` and `??` of a binary expression. A function nested in it that is a
+    node of its own (its span in `own`) counts for itself; one that is not
+    (a Python inner function) is part of this one's paths."""
+    n = 0
+    stack = list(body.children)
+    while stack:
+        x = stack.pop()
+        t = x.type
+        if (x.start_byte, x.end_byte) in own:
+            continue
+        if t in BRANCH_TYPES:
+            n += 1
+        elif t == "binary_expression" and any(c.type in _SHORT_CIRCUIT for c in x.children):
+            n += 1
+        stack.extend(x.children)
+    return n
+
+
 def _walk_calls(node, caller_id: str, rules: LangGraphRules, source: bytes,
                 local_index: dict, edges: list, raw_calls: list, file_path: str,
                 local_names: frozenset = frozenset(), file_id: Optional[str] = None,
@@ -2687,7 +2725,11 @@ def extract_file(abs_path: str, content: str) -> "Optional[dict]":
     raw_calls: list = []
     members_cache: dict = {}
     labels = {n["id"]: n["label"] for n in nodes} if lang_key == "c_sharp" else None
+    by_id = {n["id"]: n for n in nodes}
+    own = {(b.start_byte, b.end_byte) for _, b in function_bodies}
     for caller_id, body in function_bodies:
+        if caller_id in by_id:
+            by_id[caller_id]["branches"] = _branches(body, own)
         declared = None
         if lang_key == "c_sharp":
             declared = _cs_declared_types(body, source, _cs_member_types(body, source, members_cache))

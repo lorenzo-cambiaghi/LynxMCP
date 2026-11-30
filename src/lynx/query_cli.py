@@ -37,6 +37,7 @@ from ._format import (
     _format_module_summary,
     _format_repo_overview,
     _format_change_risk,
+    _format_health,
     _format_history,
     _format_search_diff,
     _format_similar_results,
@@ -402,20 +403,34 @@ class _GitOnly:
         b = self.backends[source]
         return GitHistory(b.source_config["path"], store_for(b.storage_dir)).summary(target, days=days)
 
+    def _graph(self, source):
+        b = self.backends[source]
+        cfg = b.source_config
+        if not ((cfg.get("graph") or {}).get("enabled") and (b.storage_dir / "graph" / "nodes.json").exists()):
+            return None
+        from .graph import GraphLayer
+        # A follower reads the graph on disk and never builds or writes it.
+        return GraphLayer(storage_dir=b.storage_dir / "graph", codebase_path=cfg["path"],
+                          supported_extensions=cfg["supported_extensions"],
+                          ignored_path_fragments=cfg.get("ignored_path_fragments") or [],
+                          ignored_globs=cfg.get("ignored_globs") or (), follower=True).graph
+
     def change_risk(self, source, base=None):
         from .change_risk import assess
         from .history import GitHistory, store_for
         b = self.backends[source]
-        cfg = b.source_config
-        G = None
-        if (cfg.get("graph") or {}).get("enabled") and (b.storage_dir / "graph" / "nodes.json").exists():
-            from .graph import GraphLayer
-            # A follower reads the graph on disk and never builds or writes it.
-            G = GraphLayer(storage_dir=b.storage_dir / "graph", codebase_path=cfg["path"],
-                           supported_extensions=cfg["supported_extensions"],
-                           ignored_path_fragments=cfg.get("ignored_path_fragments") or [],
-                           ignored_globs=cfg.get("ignored_globs") or (), follower=True).graph
-        return assess(cfg["path"], G, GitHistory(cfg["path"], store_for(b.storage_dir)), base)
+        return assess(b.source_config["path"], self._graph(source),
+                      GitHistory(b.source_config["path"], store_for(b.storage_dir)), base)
+
+    def health(self, source, target="", days=180, limit=20):
+        from .health import hotspots
+        from .history import GitHistory, store_for
+        b = self.backends[source]
+        G = self._graph(source)
+        if G is None:
+            raise ValueError(f"source {source!r} has no graph on disk: health needs the branches it counts")
+        return hotspots(G, b.source_config["path"], GitHistory(b.source_config["path"], store_for(b.storage_dir)),
+                        target=target, days=days, limit=limit)
 
 
 def _cmd_history(args, build_manager, muted) -> int:
@@ -462,6 +477,29 @@ def _cmd_change_risk(args, build_manager, muted) -> int:
     return _deliver(ctx, "change_risk", _format_change_risk(source, data), data)
 
 
+def _cmd_health(args, build_manager, muted) -> int:
+    from .cli import _emit_json, _load_config_or_exit
+
+    as_json = bool(getattr(args, "as_json", False))
+    with muted(as_json):
+        manager = _GitOnly(_load_config_or_exit(getattr(args, "config", None)))
+    source, err = resolve_backend(manager, getattr(args, "source", None), _has_git,
+                                  "git-enabled codebase source")
+    if err:
+        if as_json:
+            _emit_json({"ok": False, "operation": "health", "source": None, "error": err})
+        else:
+            print(f"error: {err}", file=sys.stderr)
+        return 2
+    ctx = _Ctx(manager, source, as_json)
+    try:
+        with muted(as_json):
+            data = manager.health(source, args.target, days=args.days, limit=args.limit)
+    except Exception as e:
+        return _failed(ctx, "health", e)
+    return _deliver(ctx, "health", _format_health(source, data), data)
+
+
 _DISPATCH = {
     "deep-search": _cmd_deep_search,
     "find-definition": _cmd_find_definition,
@@ -475,6 +513,7 @@ _DISPATCH = {
     "search-diff": _cmd_search_diff,
     "history": _cmd_history,
     "change-risk": _cmd_change_risk,
+    "health": _cmd_health,
 }
 
 # The commands this module serves, for `cli.py` to route on without

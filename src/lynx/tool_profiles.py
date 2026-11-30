@@ -41,6 +41,7 @@ ALL_TOOLS: Tuple[str, ...] = (
     "search_diff",
     "history",
     "change_risk",
+    "health",
     "feedback",
     "list_sources",
     "get_rag_status",
@@ -105,10 +106,10 @@ DEFAULT_PROFILE = "standard"
 _NEEDS_CODEBASE = frozenset({
     "find_definition", "find_usages", "find_tests_for", "find_similar",
     "describe_symbol", "impact", "repo_overview", "module_summary",
-    "export_graph", "search_diff", "history", "change_risk",
+    "export_graph", "search_diff", "history", "change_risk", "health",
 })
-_NEEDS_GRAPH = frozenset({"graph_query", "export_graph"})
-_NEEDS_GIT = frozenset({"search_diff", "history", "change_risk"})
+_NEEDS_GRAPH = frozenset({"graph_query", "export_graph", "health"})
+_NEEDS_GIT = frozenset({"search_diff", "history", "change_risk", "health"})
 
 
 class ToolProfileError(ValueError):

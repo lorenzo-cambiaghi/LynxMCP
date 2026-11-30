@@ -595,6 +595,10 @@ class SourceManager:
     def history_stats(self, source: str, days: int = 180) -> dict:
         return self._require_codebase(source).history_stats(days=days)
 
+    def health(self, source: str, target: str = "", days: int = 180, limit: int = 20) -> dict:
+        """The hotspots of a codebase source and the check of the ranking."""
+        return self._require_codebase(source).health(target, days=days, limit=limit)
+
     def change_risk(self, source: str, base: str | None = None) -> dict:
         """What a codebase source's uncommitted changes, or its branch since
         `base`, touch and may break."""

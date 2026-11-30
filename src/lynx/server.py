@@ -182,6 +182,7 @@ from ._format import (
     _format_search_diff,
     _format_history,
     _format_change_risk,
+    _format_health,
 )
 
 
@@ -1069,6 +1070,28 @@ def _register_combined_tools(mcp, manager, *, has_graph: bool = False):
             except Exception as e:
                 return f"Error: {e}"
             return _format_change_risk(src, out)
+
+    # health counts branches in the graph and commits in git: both, or no tool.
+    def _has_git_and_graph(backend):
+        return _has_git(backend) and getattr(backend, "graph", None) is not None
+
+    if any(_has_git_and_graph(b) for b in manager.backends.values()):
+        _desc_health = _tool_desc("health")
+
+        @mcp.tool(name="health", description=_desc_health, annotations=_ANN_READ)
+        def _health(
+            target: Annotated[str, Field(description=_param("health.target"))] = "",
+            source: _SourceArg = None,
+            days: Annotated[int, Field(description=_param("health.days"))] = 180,
+        ) -> str:
+            try:
+                src = _resolve_source(
+                    manager, source, predicate=_has_git_and_graph, kind="codebase source with git and the graph"
+                )
+                out = manager.health(src, target, days=max(1, min(int(days), 3650)))
+            except Exception as e:
+                return f"Error: {e}"
+            return _format_health(src, out)
 
 
 class LynxServer(FastMCP):

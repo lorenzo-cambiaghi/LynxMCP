@@ -136,6 +136,7 @@ layer enabled for the source.
 | `search_diff(query, base?)` | Search only files changed vs a base branch, built for code review. (needs `git_integration`) |
 | `history(target?, days?)` | What git says about a file or folder: commits and lines changed (all time and in the last `days`), authors and the bus factor, the files that change in the same commits, and the commits that fixed bugs in it. (needs `git_integration`) |
 | `change_risk(base?)` | What the uncommitted changes, or with `base` a whole branch, touch and may break: changed symbols, outside code that uses them, usual partners left out, tests that reach them, bug history and size. (needs `git_integration`; the graph adds symbols, dependents and tests) |
+| `health(target?, days?)` | The hotspots of a source or folder: code files ranked by commits in `days` times the square root of one plus their branches, with each file's most branched and longest function, and how that ranking did on this repository: scored with the history up to 90 days ago, how many of its top 20 had a fix commit since, against all files. (full profile; needs `git_integration` and the graph) |
 
 Every one of these is also a command: replace the underscores with hyphens
 (`find_definition` → `lynx find-definition ApplyDamage`) and you get the
@@ -593,8 +594,10 @@ index, and only the one that owns it does the indexing (see
   3 commits and a quarter of the less changed one's, the 12 strongest.
   *Color by* puts a bar on each part, its value written beside it: commits
   in the last 180 days, fix commits, the bus factor (one author behind 80%
-  of the commits of a part with 5 or more), or clusters of parts more
-  linked to each other than to the rest. Commits come from git
+  of the commits of a part with 5 or more), clusters of parts more linked
+  to each other than to the rest, complexity (the branches of its
+  functions) or hotspots (commits in 180 days times the square root of
+  one plus the branches, the `health` score). Commits come from git
   (`git_integration`); a commit touching several files of a part counts
   once. The download button saves the view as an SVG file.
 - **Feedback** (dashboard card): the reports your AI clients filed when
@@ -1730,7 +1733,7 @@ layers the tools in three profiles:
 |---|---|---|
 | `core` | search, describe_symbol, module_summary, find_usages, impact, prompt_hook, read_guard | 6.0k characters, about 1,500 tokens |
 | `standard` (default) | core + find_definition, find_similar, graph_query, repo_overview, search_diff, history, change_risk | 11.8k characters, about 2,950 tokens |
-| `full` | all 21, adding deep_search, find_tests_for, export_graph, feedback and the maintenance tools | 17.4k characters, about 4,350 tokens |
+| `full` | all 22, adding deep_search, find_tests_for, export_graph, health, feedback and the maintenance tools | 18.2k characters, about 4,550 tokens |
 
 Measured with a codebase source, graph and git enabled. Before the
 profiles existed the list weighed 30.7k characters, about 7,700 tokens.

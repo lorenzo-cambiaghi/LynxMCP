@@ -85,7 +85,7 @@ def test_profiles_nest_and_full_is_everything():
     core, standard, full = (set(tp.PROFILES[p]) for p in ("core", "standard", "full"))
     assert core < standard < full
     assert full == set(tp.ALL_TOOLS)
-    assert (len(core), len(standard), len(full)) == (7, 14, 21)
+    assert (len(core), len(standard), len(full)) == (7, 14, 22)
     # The answer to "is this a duplicate?" belongs where agents can reach it.
     assert "find_similar" in standard
     assert tp.DEFAULT_PROFILE == "standard"
@@ -142,17 +142,17 @@ def test_unknown_registered_names_are_never_hidden():
 def test_apply_tool_profile_prunes_the_registered_tools():
     mgr = _Manager({"demo": _Backend()})
     mcp = _register_all(mgr)
-    assert len(mcp._tool_manager._tools) == 21
+    assert len(mcp._tool_manager._tools) == 22
     kept, dropped = apply_tool_profile(mcp, "core")
     assert set(mcp._tool_manager._tools) == set(kept) == set(tp.CORE_TOOLS)
-    assert len(dropped) == 14
+    assert len(dropped) == 15
 
 
 def test_instructions_and_guide_name_only_the_tools_the_client_has():
     mgr = _Manager({"demo": _Backend()})
     core = list(tp.CORE_TOOLS)
     text = _build_instructions(mgr, core, "core")
-    assert "Tool profile 'core' (7 of 21 tools" in text
+    assert "Tool profile 'core' (7 of 22 tools" in text
     # A tool the client cannot call is not named at all.
     assert "deep_search" not in text and "find_definition" not in text
     assert "find_usages" in text and "describe_symbol" in text
@@ -243,7 +243,9 @@ def test_config_tools_block(tmp_path):
 # 2026-11-30, later: change_risk in standard, the same after the edit: who
 # leans on what changed, what is missing, which tests reach it (11,850 /
 # 17,496 measured).
-_WIRE_BUDGET = {"core": 6_100, "standard": 11_900, "full": 17_550}
+# 2026-11-30, later still: health in full only, the hotspots of a source and
+# the check of that ranking against its fix commits (18,170 measured).
+_WIRE_BUDGET = {"core": 6_100, "standard": 11_900, "full": 18_200}
 _MAX_DESCRIPTION = 450
 
 

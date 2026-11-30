@@ -262,7 +262,7 @@
   function paint() {
     var legend = document.getElementById("arch-ovlegend");
     var mode = st.color;
-    var hist = mode === "changes" || mode === "fixes" || mode === "bus";
+    var hist = mode === "changes" || mode === "fixes" || mode === "bus" || mode === "hotspot";
     var data = hist ? st.ov[st.data.id] : null;
     if (hist && !data) {
       clearPaint();
@@ -285,19 +285,23 @@
       if (mode === "changes") return n ? n.recent : 0;
       if (mode === "fixes") return n ? n.fixes : 0;
       if (mode === "bus") return n ? n.bus : 0;
+      var part = nodeEls[id] && nodeEls[id]._node;
+      if (mode === "branches") return part ? part.branches || 0 : 0;
+      // the health tool's score: commits in the window x sqrt(1 + branches)
+      if (mode === "hotspot") return n && part ? Math.round(n.recent * Math.sqrt(1 + (part.branches || 0))) : 0;
       return null;
     };
     var cuts = [];
-    if (mode === "changes" || mode === "fixes") {
+    if (mode === "changes" || mode === "fixes" || mode === "branches" || mode === "hotspot") {
       var vs = [];
       for (var id in nodeEls) { var v = val(id); if (v > 0) vs.push(v); }
       vs.sort(function (a, b) { return a - b; });
       cuts = [0.2, 0.4, 0.6, 0.8].map(function (q) { return vs.length ? vs[Math.floor(q * (vs.length - 1))] : 0; });
     }
-    var unit = mode === "changes" ? "changes" : "fixes";
+    var unit = {changes: "changes", fixes: "fixes", branches: "branches", hotspot: "hotspot"}[mode];
     for (var key in nodeEls) {
       var g = nodeEls[key], n = g._node, color = null, text = "";
-      if (mode === "changes" || mode === "fixes") {
+      if (mode === "changes" || mode === "fixes" || mode === "branches" || mode === "hotspot") {
         var x = val(key);
         if (x > 0) {
           var step = 0;
@@ -330,8 +334,11 @@
   }
 
   function legendHtml(mode, cuts, data) {
-    if (mode === "changes" || mode === "fixes") {
-      var title = mode === "changes" ? "Commits in the last " + data.days + " days" : "Fix commits, by message, all time";
+    if (mode === "changes" || mode === "fixes" || mode === "branches" || mode === "hotspot") {
+      var title = {changes: "Commits in the last " + (data ? data.days : 180) + " days",
+                   fixes: "Fix commits, by message, all time",
+                   branches: "Branches: where the code forks (if, loops, cases, catches, && and ||)",
+                   hotspot: "Hotspots: commits in " + (data ? data.days : 180) + " days x \u221a(1 + branches)"}[mode];
       var lo = 1, parts = [];
       for (var i = 0; i < 5; i++) {
         var hi = i < 4 ? cuts[i] : null;

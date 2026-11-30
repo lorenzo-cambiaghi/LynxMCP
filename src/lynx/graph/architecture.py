@@ -102,11 +102,13 @@ class Rollup:
                 continue
             self.node_file[n] = rel
             self.nodes_by_file[rel].append(n)
-            info = self.files.setdefault(rel, {"lines": 0, "types": 0})
+            info = self.files.setdefault(rel, {"lines": 0, "types": 0, "branches": 0})
             if d.get("kind") == "file":
                 info["lines"] = int(d.get("end_line") or 0)
             elif d.get("kind") == "class":
                 info["types"] += 1
+            elif d.get("kind") == "function":
+                info["branches"] += int(d.get("branches") or 0)
         # (file, file) -> [calls, uses_type, inherits, imports]. An edge the
         # builder could only guess by name is left out: the map shows what
         # the code says, and counts what it left out.
@@ -203,14 +205,14 @@ class Rollup:
         t = self.tree[tid]
         if t["kind"] == "file":
             info = self.files[tid]
-            t["files"], t["lines"], t["types"] = 1, info["lines"], info["types"]
+            t["files"], t["lines"], t["types"], t["branches"] = 1, info["lines"], info["types"], info["branches"]
         else:
-            f = ln = ty = 0
+            f = ln = ty = br = 0
             for c in t["children"]:
-                a, b, c3 = self._sizes(c)
-                f, ln, ty = f + a, ln + b, ty + c3
-            t["files"], t["lines"], t["types"] = f, ln, ty
-        return t["files"], t["lines"], t["types"]
+                a, b, c3, c4 = self._sizes(c)
+                f, ln, ty, br = f + a, ln + b, ty + c3, br + c4
+            t["files"], t["lines"], t["types"], t["branches"] = f, ln, ty, br
+        return t["files"], t["lines"], t["types"], t["branches"]
 
     def files_under(self, tid: str) -> list:
         out, stack = [], [tid]
@@ -371,7 +373,7 @@ class Rollup:
 
     def _node(self, t: dict, **extra) -> dict:
         d = {"id": t["id"], "label": t["label"], "name": t["name"], "kind": t["kind"],
-             "files": t["files"], "lines": t["lines"], "types": t["types"],
+             "files": t["files"], "lines": t["lines"], "types": t["types"], "branches": t["branches"],
              "open": t["kind"] != "file"}
         d.update({k: v for k, v in extra.items() if v is not None})
         return d

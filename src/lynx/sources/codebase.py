@@ -1370,6 +1370,16 @@ class CodebaseBackend(SourceBackend):
         G = self.graph.graph if self.graph is not None else None
         return assess(self.source_config["path"], G, history, base)
 
+    def health(self, target: str = "", days: int = 180, limit: int = 20) -> dict:
+        """The hotspots of the source, complex and changing, and the check
+        of that ranking against its own bug history (lynx/health.py)."""
+        self._before_read()
+        if self.graph is None:
+            raise ValueError(f"source {self.name!r} has no graph: health needs the branches it counts")
+        from ..health import hotspots
+        return hotspots(self.graph.graph, self.source_config["path"], self._git_history(),
+                        target=target, days=days, limit=limit)
+
     def history_index(self, days: int = 180) -> dict:
         """Commits per file and their authors, for the map's overlays."""
         self._before_read()

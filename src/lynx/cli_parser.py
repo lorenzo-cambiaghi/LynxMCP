@@ -218,6 +218,17 @@ def _add_query_parsers(sub) -> None:
     sp_risk.add_argument("--base", metavar="REF",
                          help="The branch the change left: assess the whole branch.")
 
+    sp_health = sub.add_parser(
+        "health",
+        help="Hotspots: files both complex and changing, and how that ranking held "
+             "up against this repository's fix commits.",
+    )
+    sp_health.add_argument("target", nargs="?", default="", metavar="PATH",
+                           help="Folder to rank; omit for the whole source.")
+    _common(sp_health, source_help="Codebase source with git and the graph.")
+    sp_health.add_argument("--days", type=int, default=180, help="Window of commits (default 180).")
+    sp_health.add_argument("--limit", type=int, default=20, help="How many files to list (default 20).")
+
 
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(

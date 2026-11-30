@@ -117,6 +117,11 @@ TOOL_DESCRIPTIONS = {
         "your change that uses them, files that usually change with yours and are "
         "missing, and the tests that reach your change."
     ),
+    "health": (
+        "Where the code is hardest to change safely: files both complex (branches) "
+        "and changing (commits), ranked, with how the ranking held up against "
+        "this repository's own fix commits."
+    ),
     "feedback": (
         "Report that the index could not answer you, before giving up. Appended to "
         "a local log (never uploaded) so the index owner can tune sources and "
@@ -218,6 +223,9 @@ PARAM_DESCRIPTIONS = {
     "history.days": "Window for recent churn, in days.",
 
     "change_risk.base": "Branch the change left (whole branch); empty: uncommitted changes.",
+
+    "health.target": "Folder to rank; empty for the whole source.",
+    "health.days": "Window of commits, in days.",
 }
 
 

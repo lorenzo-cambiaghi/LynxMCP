@@ -281,3 +281,11 @@ def test_the_colours_come_from_git_or_say_why_not(map_client, tmp_path):
         subprocess.run(["git", "-c", "commit.gpgsign=false", *args], cwd=code, check=True, capture_output=True, env=env)
     on = client.get("/api/architecture/overlay").json()
     assert on["available"] is True and on["nodes"]["core"]["commits"] == 1 and on["nodes"]["core"]["fixes"] == 1, on
+
+
+def test_a_part_carries_the_branches_of_its_functions(tmp_path):
+    G = _graph(tmp_path, LAYERS, LAYER_REFS)
+    for nid, b in (("core/engine.py:run", 4), ("core/engine.py:stop", 2), ("core/more.py:helper", 5)):
+        G.nodes[nid]["branches"] = b
+    nodes = {n["id"]: n for n in arch.Rollup(G, tmp_path).view("")["nodes"]}
+    assert (nodes["core"]["branches"], nodes["app"]["branches"]) == (11, 0)

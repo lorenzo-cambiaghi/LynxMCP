@@ -259,6 +259,30 @@ def _format_history(source: str, d: dict) -> str:
     return "\n".join(lines)
 
 
+def _format_health(source: str, d: dict) -> str:
+    """Render a `health` answer: the hotspots, and how the ranking held up
+    against the repository's own bug history."""
+    head = f"health of {d.get('target')!r} in {source!r}"
+    rows = d.get("files") or []
+    if not rows:
+        return f"{head}: no code file changed in the last {d.get('days')} days."
+    lines = [f"{head}: hotspots, code both complex and changing "
+             f"(score = commits in {d['days']} days x sqrt(1 + branches)), {d['files_scored']} files scored:"]
+    for r in rows:
+        worst = f"; most branched {r['max_function']} ({r['max_branches']})" if r.get("max_function") else ""
+        lines.append(f"  {r['score']:>7}  {r['path']}  {r['commits']} commits, {r['branches']} branches, "
+                     f"{r['fixes']} fix commits ever{worst}")
+    c = d.get("check") or {}
+    if c.get("ok"):
+        lines.append(f"  Checked on this repository: scored with the history up to {c['after']} days ago, "
+                     f"{c['hits']} of the top {c['top']} files had a fix commit since; of all {c['files']} files, "
+                     f"{round(c['base_rate'] * 100)}% did (x{c['lift']}).")
+    elif c:
+        lines.append(f"  Not checked: {c.get('reason')} ({c.get('files')} files, {c.get('fixed')} with a fix "
+                     f"commit in the last {c.get('after')} days).")
+    return "\n".join(lines)
+
+
 def _format_change_risk(source: str, d: dict) -> str:
     """Render a `change_risk` answer: what changed, what leans on it from
     outside the change, what usually changes with it and is missing, the
