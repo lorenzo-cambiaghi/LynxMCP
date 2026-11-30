@@ -152,7 +152,7 @@ Single-shot retrieval quality on three public codebases in three languages, usin
 **Key takeaways:**
 - **Behavioural queries (Django, Json.NET):** Lynx puts the right file first far more often (**70% vs 45%** on Django, **67% vs 33%** on Json.NET) because it matches intent, not just literal tokens.
 - **Exact-name queries (Guava):** when class names like `BloomFilter` or `RateLimiter` already match the question's wording, keyword grep edges ahead, and the two work best side by side.
-- **Compact context:** `search(outline=true)` returns signatures and first doc lines instead of full bodies (**2.4× smaller**, [measured](docs/OUTLINE.md)), and three tool profiles keep schema overhead bounded (`core`: 6.0k chars, `standard`: 10.6k, `full`: 16.2k).
+- **Compact context:** `search(outline=true)` returns signatures and first doc lines instead of full bodies (**2.4× smaller**, [measured](docs/OUTLINE.md)), and three tool profiles keep schema overhead bounded (`core`: 6.0k chars, `standard`: 11.9k, `full`: 19.7k).
 
 <details>
 <summary><b>Commands to reproduce all three benchmarks</b></summary>
@@ -221,7 +221,7 @@ The tool surface is fixed regardless of how many sources you configure, split in
 Select a profile with `--profile core|standard|full`, `LYNX_TOOL_PROFILE`, or `tools.profile` / `tools.include` in `config.json`. Every tool is also a CLI subcommand (`lynx search ...`, `lynx find-definition ApplyDamage`, `lynx impact ApplyDamage`, `lynx graph query --op callers --symbol ApplyDamage`) with `--json` for scripts.
 
 <details>
-<summary><b>All 19 tools and what each answers</b></summary>
+<summary><b>All 24 tools and what each answers</b></summary>
 
 | Tool | Profile | What it answers |
 |---|---|---|

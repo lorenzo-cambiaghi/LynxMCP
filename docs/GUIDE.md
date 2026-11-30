@@ -1754,7 +1754,7 @@ layers the tools in three profiles:
 | Profile | Tools | Size of `tools/list` |
 |---|---|---|
 | `core` | search, describe_symbol, module_summary, find_usages, impact, prompt_hook, read_guard | 6.0k characters, about 1,500 tokens |
-| `standard` (default) | core + find_definition, find_similar, graph_query, repo_overview, search_diff, history, change_risk | 11.8k characters, about 2,950 tokens |
+| `standard` (default) | core + find_definition, find_similar, graph_query, repo_overview, search_diff, history, change_risk | 11.9k characters, about 2,950 tokens |
 | `full` | all 24, adding deep_search, find_tests_for, export_graph, health, dead_code, doc_drift, feedback and the maintenance tools | 19.7k characters, about 4,900 tokens |
 
 Measured with a codebase source, graph and git enabled. Before the
