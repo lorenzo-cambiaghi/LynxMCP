@@ -369,17 +369,23 @@ class Rollup:
             out[n["id"]] = {"commits": len(ids), "recent": recent, "fixes": fixes, "authors": len(by_author),
                             "bus": bus, "last": last, "lines": lines}
         pairs: dict = defaultdict(int)
+        small: dict = defaultdict(int)  # part -> its commits that can pair
         for cid, parts in parts_of.items():
-            if len(parts) < 2 or (len(commits[cid]) > 3 and commits[cid][3] > LARGE_COMMIT):
+            if len(commits[cid]) > 3 and commits[cid][3] > LARGE_COMMIT:
+                continue
+            for part in parts:
+                small[part] += 1
+            if len(parts) < 2:
                 continue
             ps = sorted(parts)
             for i, a in enumerate(ps):
                 for b in ps[i + 1:]:
                     pairs[(a, b)] += 1
         # `share`: of the commits of the less changed of the two, how many
-        # changed the other too. Two big parts share commits by chance.
+        # changed the other too. Two big parts share commits by chance. A
+        # sweep is left out of both counts, as in GitHistory's co-changes.
         together = [{"a": a, "b": b, "n": n,
-                     "share": round(n / max(1, min(out[a]["commits"], out[b]["commits"])), 2)}
+                     "share": round(n / max(1, min(small[a], small[b])), 2)}
                     for (a, b), n in sorted(pairs.items()) if n >= TOGETHER_MIN]
         return {"id": view["id"], "days": index["days"], "nodes": out, "together": together}
 

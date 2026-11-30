@@ -321,7 +321,8 @@ def _format_health(source: str, d: dict) -> str:
     if c.get("ok"):
         lines.append(f"  Checked on this repository: scored with the history up to {c['after']} days ago, "
                      f"{c['hits']} of the top {c['top']} files had a fix commit since; of all {c['files']} files, "
-                     f"{round(c['base_rate'] * 100)}% did (x{c['lift']}).")
+                     f"{round(c['base_rate'] * 100)}% did (x{c['lift']}). The branches are today's: "
+                     f"a fix since may have added some, which favours the ranking a little.")
     elif c:
         lines.append(f"  Not checked: {c.get('reason')} ({c.get('files')} files, {c.get('fixed')} with a fix "
                      f"commit in the last {c.get('after')} days).")

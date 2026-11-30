@@ -293,9 +293,10 @@ def test_a_folder_counts_a_commit_once_however_many_of_its_files_it_touched(tmp_
 def test_parts_the_same_commits_change_are_paired_and_a_sweep_pairs_nothing(tmp_path):
     roll = arch.Rollup(_graph(tmp_path, LAYERS, []), tmp_path)
     index = {"since": 0, "days": 180, "lines": {},
-             "files": {"core/engine.py": {1, 2, 3, 9}, "app/main.py": {1, 2, 3}, "util/text.py": {1, 2, 9}},
+             "files": {"core/engine.py": {1, 2, 3, 9}, "app/main.py": {1, 2, 3, 9}, "util/text.py": {1, 2, 9}},
              "commits": {1: (10, "ann", 0, 2), 2: (20, "ann", 0, 3), 3: (30, "ann", 0, 2), 9: (40, "ann", 0, 50)}}
     together = roll.overlay("", index)["together"]
+    # the sweep (9) counts in neither side of the share: 3 of 3, not 3 of 4
     assert together == [{"a": "app", "b": "core", "n": 3, "share": 1.0}], together
 
 
