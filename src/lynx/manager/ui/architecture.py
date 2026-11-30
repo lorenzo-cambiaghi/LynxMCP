@@ -19,6 +19,9 @@ from fastapi.responses import HTMLResponse
 from .app import _get_manager
 
 _LOCK = threading.Lock()
+# How long a request waits for a rebuild of the graph before it says so.
+READ_WAIT = 10.0
+_BUSY = "the graph is being rebuilt; try again in a moment"
 
 
 def _graph_sources(mgr) -> list:
@@ -26,8 +29,9 @@ def _graph_sources(mgr) -> list:
 
 
 def _rollup(app, source: Optional[str]):
-    """The graph of `source` and its roll-up, built again only when the
-    graph has changed since the last one."""
+    """The graph layer of `source` and its roll-up, built again only when
+    the graph has changed since the last one. The roll-up reads the graph
+    while the watcher holds still."""
     from ...graph.architecture import Rollup
     mgr = _get_manager(app)
     if mgr is None:
@@ -41,23 +45,36 @@ def _rollup(app, source: Optional[str]):
         raise HTTPException(status_code=404, detail=f"source {source!r} has no code graph")
     backend = mgr.get(source)
     layer = backend.graph
-    G = layer.graph
-    meta = getattr(layer, "_metadata", None) or {}
-    key = (id(G), G.number_of_nodes(), G.number_of_edges(), meta.get("last_update"))
     cache = app.state.__dict__.setdefault("architecture", {})
+
+    def key_of(G):
+        meta = getattr(layer, "_metadata", None) or {}
+        return (id(G), G.number_of_nodes(), G.number_of_edges(), meta.get("last_update"))
+
     with _LOCK:
+        # A roll-up already made serves the views without the graph, also
+        # while a rebuild holds it.
         hit = cache.get(source)
-        if hit is not None and hit[0] == key:
-            return source, G, hit[1]
-        for attempt in range(3):
-            try:
+        if hit is not None and hit[0] == key_of(layer.graph):
+            return source, layer, hit[1]
+        try:
+            with layer.reading(READ_WAIT) as G:
+                key = key_of(G)
                 roll = Rollup(G, backend.source_config["path"])
-                break
-            except RuntimeError:  # the watcher changed the graph while it was read
-                if attempt == 2:
-                    raise HTTPException(status_code=503, detail="the graph is being updated; try again")
+        except TimeoutError:
+            raise HTTPException(status_code=503, detail=_BUSY)
         cache[source] = (key, roll)
-    return source, G, roll
+    return source, layer, roll
+
+
+def _read(layer, fn):
+    """`fn(G)` while the graph holds still: the references behind a line and
+    the content of a file read nodes the watcher may be replacing."""
+    try:
+        with layer.reading(READ_WAIT) as G:
+            return fn(G)
+    except TimeoutError:
+        raise HTTPException(status_code=503, detail=_BUSY)
 
 
 def register(app) -> None:
@@ -91,18 +108,18 @@ def register(app) -> None:
     @app.get("/api/architecture/edge")
     def architecture_edge(a: str, b: str, source: Optional[str] = Query(None),
                           limit: int = Query(200, ge=1, le=1000)):
-        source, G, roll = _rollup(app, source)
+        source, layer, roll = _rollup(app, source)
         try:
-            return roll.evidence(G, a, b, limit=limit)
+            return _read(layer, lambda G: roll.evidence(G, a, b, limit=limit))
         except KeyError as e:
             raise HTTPException(status_code=404, detail=f"no node {e.args[0]!r} in {source}")
 
     @app.get("/api/architecture/node")
     def architecture_node(id: str, source: Optional[str] = Query(None)):
-        source, G, roll = _rollup(app, source)
+        source, layer, roll = _rollup(app, source)
         if id not in roll.tree:
             raise HTTPException(status_code=404, detail=f"no node {id!r} in {source}")
-        return roll.details(G, id)
+        return _read(layer, lambda G: roll.details(G, id))
 
     @app.get("/api/architecture/overlay")
     def architecture_overlay(source: Optional[str] = Query(None), path: str = Query(""),

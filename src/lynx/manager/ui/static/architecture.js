@@ -86,6 +86,8 @@
   function load(path, focus, how, ego) {
     status("Loading the map…");
     return api("/api/architecture/view", {path: path || ""}).then(function (d) {
+      // The history of one source is no answer for another.
+      if (d.source !== st.ovSource) { st.ov = {}; st.ovp = {}; st.ovSource = d.source; }
       st.data = d; st.source = d.source; st.sel = null; st.hover = null; st.details = {};
       st.byId = {};
       d.nodes.forEach(function (n) { st.byId[n.id] = n; });
@@ -105,7 +107,7 @@
   // browser's Back walks the same steps.
   function remember(how, focus) {
     if (!how) return;
-    var state = {path: st.data.id, focus: focus || "", ego: st.ego || ""};
+    var state = {source: st.source || "", path: st.data.id, focus: focus || "", ego: st.ego || ""};
     var u = pageUrl(st.data.id, focus);
     if (st.ego) u += (u.indexOf("?") < 0 ? "?" : "&") + "ego=" + encodeURIComponent(st.ego);
     if (how === "push") history.pushState(state, "", u); else history.replaceState(state, "", u);
@@ -535,6 +537,7 @@
     while (box.childNodes.length > 1) box.removeChild(box.lastChild);
     st.data.nodes.forEach(function (n) {
       var p = st.pos[n.id];
+      if (!p) return;  // the focus view draws only the part and its neighbours
       box.appendChild(el("rect", {x: (p.x - st.mini.x0) * s, y: (p.y - st.mini.y0) * s, width: Math.max(2, W * s),
                                   height: Math.max(1.5, H * s), class: "mn" + (n.cycle != null ? " cyc" : "")}));
     });
@@ -811,11 +814,14 @@
   // One request per view for the history, however many parts of the page ask.
   function overlayFor(id) {
     st.ovp = st.ovp || {};
-    if (!st.ovp[id]) {
-      st.ovp[id] = api("/api/architecture/overlay", {path: id}).then(function (o) { st.ov[id] = o; return o; },
-                                                                      function (e) { delete st.ovp[id]; throw e; });
+    // An answer that arrives after a change of source goes to the cache it
+    // was asked for, not to the new one.
+    var ov = st.ov, ovp = st.ovp;
+    if (!ovp[id]) {
+      ovp[id] = api("/api/architecture/overlay", {path: id}).then(function (o) { ov[id] = o; return o; },
+                                                                  function (e) { delete ovp[id]; throw e; });
     }
-    return st.ovp[id];
+    return ovp[id];
   }
 
   function drawTogether() {
@@ -913,6 +919,10 @@
   });
   window.addEventListener("popstate", function (ev) {
     var s = ev.state || {};
+    if (s.source) {
+      st.source = s.source;
+      if (srcSel) srcSel.value = s.source;
+    }
     load(s.path || "", s.focus || "", null, s.ego || "");
   });
   window.addEventListener("resize", function () { if (st.data) fit(); });

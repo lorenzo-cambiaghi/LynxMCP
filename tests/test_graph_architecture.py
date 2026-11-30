@@ -109,6 +109,12 @@ def test_an_edge_guessed_by_name_is_left_out_and_counted(tmp_path):
     refs = [("app/main.py:main", "core/engine.py:run", "calls", "ambiguous")]
     view = arch.Rollup(_graph(tmp_path, LAYERS, refs), tmp_path).view("")
     assert view["edges"] == [] and view["guessed"] == 1
+    # behind a line, the same code the line counts
+    G = _graph(tmp_path, {**LAYERS, "util/text.py": ["clean", "strip"]},
+               LAYER_REFS + [("app/main.py:main", "util/text.py:strip", "calls", "ambiguous")])
+    roll = arch.Rollup(G, tmp_path)
+    line = next(e for e in roll.view("")["edges"] if (e["a"], e["b"]) == ("app", "util"))
+    assert roll.evidence(G, "app", "util")["total"] == sum(line["w"]) == 1
 
 
 def test_a_real_graph_rolls_up_to_its_folders(tmp_path):
@@ -228,6 +234,43 @@ def test_the_roll_up_is_kept_until_the_graph_changes(map_client, tmp_path):
     view = client.get("/api/architecture/view", params={"path": "util"}).json()
     assert app.state.architecture["code"][1] is not first
     assert "util/more.py" in {n["id"] for n in view["nodes"]}
+
+
+def test_the_map_reads_the_graph_held_still_and_says_when_a_rebuild_holds_it(map_client, monkeypatch):
+    import threading
+    from lynx.manager.ui import architecture as ui
+    client, app, layer = map_client
+    monkeypatch.setattr(ui, "READ_WAIT", 0.2)
+    held, release = threading.Event(), threading.Event()
+
+    def rebuild():
+        with layer.reading():
+            held.set()
+            release.wait(10)
+
+    client.get("/api/architecture/view")  # the roll-up, made while nothing holds the graph
+    t = threading.Thread(target=rebuild)
+    t.start()
+    held.wait(10)
+    try:
+        assert client.get("/api/architecture/edge", params={"a": "app", "b": "core"}).status_code == 503
+        assert client.get("/api/architecture/node", params={"id": "core/engine.py"}).status_code == 503
+        assert client.get("/api/architecture/view", params={"path": "core"}).status_code == 200, "the roll-up serves"
+        app.state.architecture.clear()
+        assert client.get("/api/architecture/view").status_code == 503
+    finally:
+        release.set()
+        t.join()
+    assert client.get("/api/architecture/view").status_code == 200
+
+
+def test_the_code_behind_a_line_skips_what_left_the_graph_after_the_roll_up(tmp_path):
+    G = _graph(tmp_path, LAYERS, LAYER_REFS)
+    roll = arch.Rollup(G, tmp_path)
+    G.remove_node("app/main.py:main")
+    assert roll.evidence(G, "app", "util")["total"] == 0
+    G.remove_node("core/engine.py:run")
+    assert roll.details(G, "core/engine.py")["defines"] == []
 
 
 # ----------------------------------------------------------------------

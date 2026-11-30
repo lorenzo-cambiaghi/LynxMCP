@@ -84,6 +84,12 @@ def _majority_prefix(seg_lists: list) -> list:
         prefix = list(best)
 
 
+def _guessed(d) -> bool:
+    """An edge the builder could only guess by name: the map leaves it out
+    of its lines and of the code it lists behind a line."""
+    return d.get("confidence") == "ambiguous"
+
+
 class Rollup:
     """The graph of one source, rolled up to files and folders. Built once
     per state of the graph and shared by every view of it."""
@@ -122,7 +128,7 @@ class Rollup:
             k = _REL_KEY.get(d.get("relation"))
             if k is None:
                 continue
-            if d.get("confidence") == "ambiguous":
+            if _guessed(d):
                 self.guessed += 1
                 continue
             fu, fv = self.node_file.get(u), self.node_file.get(v)
@@ -401,7 +407,7 @@ class Rollup:
             for n in self.nodes_by_file[f]:
                 for _, m, d in G.out_edges(n, data=True):
                     k = _REL_KEY.get(d.get("relation"))
-                    if k is None or self.node_file.get(m) not in into:
+                    if k is None or _guessed(d) or self.node_file.get(m) not in into:
                         continue
                     counts[k] += 1
                     src, tgt = G.nodes[n], G.nodes[m]
@@ -423,7 +429,7 @@ class Rollup:
             out["defines"] = sorted(
                 ({"label": G.nodes[n].get("label"), "kind": G.nodes[n].get("subkind") or G.nodes[n].get("kind"),
                   "line": G.nodes[n].get("start_line")}
-                 for n in self.nodes_by_file[tid] if G.nodes[n].get("kind") == "class"),
+                 for n in self.nodes_by_file[tid] if n in G and G.nodes[n].get("kind") == "class"),
                 key=lambda x: (x["line"] or 0, x["label"] or ""))
         else:
             files = sorted(self.files_under(tid), key=lambda f: (-self.files[f]["lines"], f))

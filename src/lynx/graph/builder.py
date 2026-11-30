@@ -31,6 +31,7 @@ NetworkX's read API is thread-safe as long as the structure isn't mutated.
 """
 from __future__ import annotations
 
+import contextlib
 import functools
 import hashlib
 import json
@@ -1579,6 +1580,19 @@ class GraphLayer:
             self._metadata["last_update"] = datetime.now().isoformat()
             self._persist()
             return True
+
+    @contextlib.contextmanager
+    def reading(self, timeout: float = 10.0):
+        """The graph, held still while it is read: an update waits for the
+        reader to finish. A rebuild holds the graph for minutes on a large
+        source, so a reader that waits longer than `timeout` gets a
+        TimeoutError and can say so instead of hanging."""
+        if not self._lock.acquire(timeout=timeout):
+            raise TimeoutError("the graph is being rebuilt")
+        try:
+            yield self.graph
+        finally:
+            self._lock.release()
 
     def indexed_sha256(self, abs_path: str) -> str | None:
         """The SHA-256 of a file as the graph last read it (None: not read)."""
