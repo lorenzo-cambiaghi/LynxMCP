@@ -133,11 +133,11 @@ def test_a_build_cut_short_goes_on_from_where_it_stopped(tmp_path, inserts, monk
 def test_a_build_waits_while_the_pause_file_exists(tmp_path, monkeypatch, capsys):
     import threading
     import time
-    from lynx import embeddings
+    from lynx import embeddings, pause
     flag = tmp_path / "measuring.txt"
     flag.write_text("x", encoding="utf-8")
     monkeypatch.setenv("LYNX_PAUSE_FILE", str(flag))
-    monkeypatch.setattr(embeddings, "PAUSE_POLL_SECONDS", 0.05)
+    monkeypatch.setattr(pause, "PAUSE_POLL_SECONDS", 0.05)
     threading.Timer(4.0, flag.unlink).start()   # past the model load
     t = time.monotonic()
     rag = _rag(_code(tmp_path, 5), tmp_path / "s")
@@ -151,13 +151,13 @@ def test_a_watcher_reindex_waits_for_the_pause_file_and_searches_go_on(tmp_path,
     # turn it waits like a build does, and it waits outside the write lock: a
     # search that has to rebuild its keyword index takes that lock.
     import threading
-    from lynx import embeddings
+    from lynx import embeddings, pause
     code = _code(tmp_path, 3)
     rag = _rag(code, tmp_path / "s")
     flag = tmp_path / "measuring.txt"
     flag.write_text("x", encoding="utf-8")
     monkeypatch.setenv("LYNX_PAUSE_FILE", str(flag))
-    monkeypatch.setattr(embeddings, "PAUSE_POLL_SECONDS", 0.05)
+    monkeypatch.setattr(pause, "PAUSE_POLL_SECONDS", 0.05)
     (code / "f01.txt").write_text("File 1 now talks about pelicans.", encoding="utf-8")
     worker = threading.Thread(target=rag.update_file, args=(str(code / "f01.txt"),))
     worker.start()

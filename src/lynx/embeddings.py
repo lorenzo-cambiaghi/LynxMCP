@@ -122,33 +122,8 @@ def read_pad_token(files: ModelFiles, tokenizer) -> tuple:
 
 
 # While the file LYNX_PAUSE_FILE names exists, indexing waits between two ONNX
-# runs: a game measuring its frames, a benchmark or a meeting gets the machine
-# back within seconds, and the build goes on when the file is gone. Only the
-# threads that index wait (`pausable`: a build, a watcher's re-index): the
-# searches a server answers meanwhile embed their queries as usual.
-PAUSE_POLL_SECONDS = 5.0
-_pausable = threading.local()
-
-
-@contextlib.contextmanager
-def pausable():
-    """Embedding calls made in this thread wait while LYNX_PAUSE_FILE exists."""
-    before = getattr(_pausable, "on", False)
-    _pausable.on = True
-    try:
-        yield
-    finally:
-        _pausable.on = before
-
-
-def wait_while_paused() -> None:
-    path = os.environ.get("LYNX_PAUSE_FILE", "").strip()
-    if not path or not getattr(_pausable, "on", False) or not os.path.exists(path):
-        return
-    print(f"[rag] indexing paused while {path} exists", file=sys.stderr, flush=True)
-    while os.path.exists(path):
-        time.sleep(PAUSE_POLL_SECONDS)
-    print("[rag] indexing resumed", file=sys.stderr, flush=True)
+# runs (lynx/pause.py, shared with the graph build).
+from .pause import PAUSE_POLL_SECONDS, pausable, wait_while_paused  # noqa: E402,F401
 
 
 def make_session(onnx_path) -> Any:

@@ -46,6 +46,8 @@ from typing import Iterable, Optional
 
 import networkx as nx
 
+from ..pause import pausable, wait_while_paused
+
 from .extractor import (extract_file, CSHARP_NAMESPACE_KINDS, GRAPH_LANGUAGES, IMPORT_SCOPED_EXTS,
                         _file_id_stem, _make_id, file_name_keys, import_could_name, import_key,
                         import_via_alias, resolution_context)
@@ -307,6 +309,9 @@ class GraphLayer:
         # it never writes, never bootstraps, and re-reads the JSON when the
         # owner has rewritten it. See lynx/ownership.py.
         self.follower = bool(follower)
+        # A full rebuild may wait for a measurement inside its resolution too:
+        # the graph is empty until it ends anyway (see `_pause_point`).
+        self._full_build = False
         # Moves on with every change to the graph: a reader compares it to
         # know whether what it made from the graph still holds, without
         # walking the graph (which the watcher may be changing).
@@ -779,6 +784,8 @@ class GraphLayer:
         imported = self._imported_files()
         cs = None
         for file_path, calls in self._raw_calls_by_file.items():
+            if self._full_build:
+                self._pause_point()
             for rc in calls:
                 key = rc["callee_name"].lower()
                 if only_names is not None and key not in only_names:
@@ -1369,6 +1376,8 @@ class GraphLayer:
         imported = usings = None
         self.__dict__.pop("_cs_reach", None)
         for file_path, items in self._raw_inherits_by_file.items():
+            if self._full_build:
+                self._pause_point()
             for ri in items:
                 key = ri["base_name"].lower()
                 if only_names is not None and key not in only_names:
@@ -1436,6 +1445,7 @@ class GraphLayer:
             from ..errors import StoreNotOwnedError
             raise StoreNotOwnedError(self.storage_dir.parent.name,
                                      str(self.storage_dir.parent))
+        self._pause_point()
         with self._lock, resolution_context(self._in_index):
             fingerprint = extractor_fingerprint()
             if (not force and self._file_hashes
@@ -1446,6 +1456,7 @@ class GraphLayer:
             if force:
                 _log("[graph] full rebuild (force=True): wiping state")
                 self._reset_state()
+            self._full_build = bool(force)
 
             candidates = self._list_candidate_files()
             current_set = set(candidates)
@@ -1458,6 +1469,7 @@ class GraphLayer:
             changed: list = []
             unchanged: list = []
             for p in current_set & cached_set:
+                self._pause_point()
                 live_sha = _compute_sha256(p)
                 if live_sha and live_sha != self._file_hashes[p].get("sha256"):
                     changed.append(p)
@@ -1507,6 +1519,7 @@ class GraphLayer:
             extracted_nodes = 0
             extracted_edges = 0
             for p in to_process:
+                self._pause_point()
                 try:
                     with open(p, "r", encoding="utf-8", errors="replace") as f:
                         content = f.read()
@@ -1537,6 +1550,7 @@ class GraphLayer:
             if not force and unchanged_set:
                 importers |= self._importers_of(added, among=unchanged_set)
                 for p in sorted(importers):
+                    self._pause_point()
                     self._reextract(p)
 
             # Cross-file resolution: always re-do from scratch on the
@@ -1554,6 +1568,7 @@ class GraphLayer:
                 self._metadata["last_full_rebuild"] = now
             self._metadata["extractor"] = fingerprint
             self._persist()
+            self._full_build = False
 
             return {
                 "candidates": len(current_set),
@@ -1578,7 +1593,9 @@ class GraphLayer:
         change arrives through `refresh_if_stale`."""
         if self.follower:
             return False
+        self._pause_point()
         with self._lock, resolution_context(self._in_index):
+            self._full_build = False
             abs_norm = os.path.normpath(os.path.abspath(abs_path))
             if os.path.splitext(abs_norm)[1].lower() not in self.supported_extensions:
                 return False
@@ -1645,6 +1662,16 @@ class GraphLayer:
             self._persist()
             return True
 
+    def _pause_point(self) -> None:
+        """Wait here while a measurement runs (LYNX_PAUSE_FILE): building the
+        graph is indexing, as embedding is. Before the lock, the graph stays
+        whole while it waits; between two files of a build, it is the build's
+        own files that wait. The resolution of an incremental build does not
+        wait: it starts from no cross-file edge, and the graph would go
+        without them for the whole measurement."""
+        with pausable():
+            wait_while_paused(tag="graph")
+
     @contextlib.contextmanager
     def reading(self, timeout: float = 10.0):
         """The graph, held still while it is read: an update waits for the
@@ -1666,7 +1693,9 @@ class GraphLayer:
     def remove_file(self, abs_path: str) -> bool:
         if self.follower:
             return False
+        self._pause_point()
         with self._lock, resolution_context(self._in_index):
+            self._full_build = False
             abs_norm = os.path.normpath(os.path.abspath(abs_path))
             if abs_norm not in self._file_hashes and not any(
                 n.get("file") == abs_norm for n in self._nodes_by_id.values()

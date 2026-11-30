@@ -141,6 +141,15 @@ same on every visit; the page draws it in SVG with no library.
 
 ### Fixed
 
+The graph build waits for `LYNX_PAUSE_FILE` as the embeddings do. Only the
+embeddings waited, so a server restarted after an extractor change rebuilt
+the graph of a large library from scratch through the measurement turns of
+the machine. A build now waits before it takes the graph, which stays whole
+meanwhile, and between two files; a full rebuild waits inside its
+resolution too, while an incremental one does not, so the graph never
+spends a turn without its cross-file edges. A watcher's update waits
+before it takes the graph.
+
 `repo_overview` leaves out what the source's ignore rules leave out of its
 index. It used to scan the whole folder: on this repository the benchmark
 corpora made it report 3,227 Java files and `dotnet build` for a Python

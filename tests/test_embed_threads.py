@@ -45,7 +45,8 @@ def test_a_build_waits_while_the_pause_file_exists_and_a_search_does_not(tmp_pat
     flag = tmp_path / "measuring.txt"
     flag.write_text("x", encoding="utf-8")
     monkeypatch.setenv("LYNX_PAUSE_FILE", str(flag))
-    monkeypatch.setattr(embeddings, "PAUSE_POLL_SECONDS", 0.02)
+    from lynx import pause
+    monkeypatch.setattr(pause, "PAUSE_POLL_SECONDS", 0.02)
 
     t = time.monotonic()
     embeddings.wait_while_paused()                      # not in a build: no wait
