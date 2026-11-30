@@ -307,6 +307,10 @@ class GraphLayer:
         # it never writes, never bootstraps, and re-reads the JSON when the
         # owner has rewritten it. See lynx/ownership.py.
         self.follower = bool(follower)
+        # Moves on with every change to the graph: a reader compares it to
+        # know whether what it made from the graph still holds, without
+        # walking the graph (which the watcher may be changing).
+        self.version = 0
         self._disk_stamp = None
         self._last_staleness_check = 0.0
 
@@ -405,6 +409,7 @@ class GraphLayer:
             if not self._load_from_disk():
                 return False              # the owner is mid-write: next check
             self._disk_stamp = stamp
+            self.version += 1
         _log(f"[graph] reloaded {self.storage_dir.parent.name}: the owning "
              f"process rewrote the graph")
         return True
@@ -1544,6 +1549,7 @@ class GraphLayer:
 
             now = datetime.now().isoformat()
             self._metadata["last_update"] = now
+            self.version += 1
             if force or not self._metadata.get("last_full_rebuild"):
                 self._metadata["last_full_rebuild"] = now
             self._metadata["extractor"] = fingerprint
@@ -1635,6 +1641,7 @@ class GraphLayer:
                 # index only moved for symbols defined/removed in this file).
                 self._reresolve_for_names(affected_names)
             self._metadata["last_update"] = datetime.now().isoformat()
+            self.version += 1
             self._persist()
             return True
 
@@ -1683,6 +1690,7 @@ class GraphLayer:
                 # raw_calls to them may now resolve differently, or not at all).
                 self._reresolve_for_names(affected_names)
             self._metadata["last_update"] = datetime.now().isoformat()
+            self.version += 1
             self._persist()
             return True
 

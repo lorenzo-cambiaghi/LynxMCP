@@ -227,8 +227,18 @@ def test_the_roll_up_is_kept_until_the_graph_changes(map_client, tmp_path):
     client, app, layer = map_client
     client.get("/api/architecture/view")
     first = app.state.architecture["code"][1]
-    client.get("/api/architecture/view", params={"path": "core"})
+    # the check does not walk the graph: the watcher may be changing it
+    for walk in ("number_of_nodes", "number_of_edges"):
+        setattr(layer.graph, walk, lambda: (_ for _ in ()).throw(RuntimeError("dictionary changed size")))
+    try:
+        assert client.get("/api/architecture/view", params={"path": "core"}).status_code == 200
+    finally:
+        for walk in ("number_of_nodes", "number_of_edges"):
+            delattr(layer.graph, walk)
     assert app.state.architecture["code"][1] is first, "a second view rolled the graph up again"
+    unchanged = layer.version
+    layer.update_file(str(tmp_path / "code" / "util" / "text.py"))
+    assert layer.version == unchanged, "a file read again unchanged changes nothing"
     (tmp_path / "code" / "util" / "more.py").write_text("def more():\n    return 1\n", encoding="utf-8")
     layer.update_file(str(tmp_path / "code" / "util" / "more.py"))
     view = client.get("/api/architecture/view", params={"path": "util"}).json()

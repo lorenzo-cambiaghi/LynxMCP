@@ -280,13 +280,16 @@ def test_a_follower_waits_for_the_owner_to_finish_writing(tmp_path: Path):
     (graph_dir / "metadata.json").write_text(json.dumps(meta), encoding="utf-8")
     (graph_dir / "edges.json").write_text("[]", encoding="utf-8")
     follower._last_staleness_check = 0.0
+    version = follower.version
     assert follower.refresh_if_stale() is False
     assert follower.graph.number_of_edges() == edges   # kept what it had
+    assert follower.version == version
 
     owner._persist()                                   # ...and finishes
     follower._last_staleness_check = 0.0
     assert follower.refresh_if_stale() is True
     assert follower.graph.number_of_edges() == edges
+    assert follower.version > version, "a reader would keep what it made from the old graph"
 
 
 def test_only_a_reset_starts_the_graph_over(tmp_path: Path):

@@ -48,8 +48,9 @@ def _rollup(app, source: Optional[str]):
     cache = app.state.__dict__.setdefault("architecture", {})
 
     def key_of(G):
-        meta = getattr(layer, "_metadata", None) or {}
-        return (id(G), G.number_of_nodes(), G.number_of_edges(), meta.get("last_update"))
+        # The layer's version, not the graph's size: counting the edges walks
+        # every node, and fails while the watcher changes the graph.
+        return (id(G), layer.version)
 
     with _LOCK:
         # A roll-up already made serves the views without the graph, also
