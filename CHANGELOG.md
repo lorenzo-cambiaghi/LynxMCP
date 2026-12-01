@@ -72,6 +72,20 @@ bound 195 that two assemblies had made ambiguous. Two declarations of one
 qualified name in two projects or assemblies are now two types, in MSBuild
 solutions too: a call binds to the one its project sees.
 
+Command output, distilled. `lynx distill -- <command>` runs a test, build
+or git command and prints what an agent needs of its output, with the
+command's exit code: the failures and the summary of pytest, the errors of
+a dotnet or msbuild build once each with its warnings counted by code, the
+errors and totals of npm, cargo and `go test`, one line per commit of
+`git log`, a stat and the start of each file of `git diff`. The whole
+output is kept for a week, and `lynx expand <ref>` prints it back, a range
+of it or the lines matching a pattern. On a failing run of 122 tests it
+printed 1,050 characters of 11,918, `git log -40` 5,899 of 10,808. `lynx
+brief` tells the agent to use it, and `lynx connect claude --distill` adds
+a PreToolUse hook that rewrites such commands; Claude Code checks the
+permission of the rewritten command, and auto mode refuses it, so the hook
+is not added unless asked.
+
 ### Changed
 
 Each thread parses with a tree-sitter parser of its own. The indexer, the
