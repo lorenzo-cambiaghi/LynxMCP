@@ -219,6 +219,9 @@ def test_the_command_line_imports_finds_and_checks(tmp_path, capsys):
     assert "the tests run 1 of the 2 changed lines (50.0%)" in capsys.readouterr().out
     assert cli.main(["coverage", "check", "--config", str(cfg), "--min", "60"]) == 1, "under the minimum"
     assert "No coverage for" not in capsys.readouterr().out, "the report itself is no code to cover"
+    assert cli.main(["change-risk", "--config", str(cfg)]) == 0
+    assert "Changed lines the tests run: 1 of 2 (50%), from coverage.xml." in capsys.readouterr().out, \
+        "the command reads the report the server reads"
     assert cli.main(["coverage", "status", "--config", str(cfg), "--json"]) == 0
     out = json.loads(capsys.readouterr().out)
     assert out["ok"] and out["files"] == 1 and out["stale"] == []
@@ -296,3 +299,26 @@ def test_the_map_counts_the_measured_tests_and_rolls_up_again_after_an_import(tm
     cv.import_report(str(tmp_path / "lcov.info"), str(code), ["app/m.py", "tests/test_m.py"], store)
     held["cov"] = cv.Coverage(store, str(code))
     assert tested() == 2, "the report ran f and g, and the map was rolled up again"
+
+
+@needs_git
+def test_the_health_command_reads_the_report(tmp_path, capsys):
+    from lynx import cli
+    from lynx.graph import GraphLayer
+    root = tmp_path / "proj"
+    _write(root, {"app/m.py": "def f():\n    a = 1\n    return a\n"})
+    _git(root, "init", "-q", "-b", "main")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "start")
+    (root / "coverage.xml").write_text(COBERTURA.format(root=str(root)), encoding="utf-8")
+    cfg = tmp_path / "config.json"
+    cfg.write_text(json.dumps({"config_version": 2, "storage_path": str(tmp_path / "storage"), "sources": {
+        "app": {"type": "codebase", "path": str(root), "supported_extensions": [".py"],
+                "graph": {"enabled": True}, "git_integration": {"enabled": True}}}}), encoding="utf-8")
+    GraphLayer(storage_dir=tmp_path / "storage" / "app" / "graph", codebase_path=root,
+               supported_extensions=[".py"]).rebuild(force=True)
+    assert cli.main(["coverage", "import", "--config", str(cfg)]) == 0
+    capsys.readouterr()
+    assert cli.main(["health", "--config", str(cfg), "--json"]) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["tests_from"]["from"] == "coverage", out

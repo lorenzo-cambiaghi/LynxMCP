@@ -436,12 +436,19 @@ class _GitOnly:
                           ignored_path_fragments=cfg.get("ignored_path_fragments") or [],
                           ignored_globs=cfg.get("ignored_globs") or (), follower=True).graph
 
+    def _coverage(self, source):
+        """The coverage report imported for a source (lynx/coverage.py), or None."""
+        from .coverage import Coverage, store_for
+        b = self.backends[source]
+        return Coverage(store_for(b.storage_dir), b.source_config["path"]) or None
+
     def change_risk(self, source, base=None):
         from .change_risk import assess
         from .history import GitHistory, store_for
         b = self.backends[source]
         return assess(b.source_config["path"], self._graph(source),
-                      GitHistory(b.source_config["path"], store_for(b.storage_dir)), base)
+                      GitHistory(b.source_config["path"], store_for(b.storage_dir)), base,
+                      coverage=self._coverage(source))
 
     def doc_drift(self, source, target="", include_possible=False, limit=200):
         from .doc_drift import doc_drift_of
@@ -463,8 +470,10 @@ class _GitOnly:
         G = self._graph(source)
         if G is None:
             raise ValueError(f"source {source!r} has no graph on disk: health needs the branches it counts")
+        from .coverage import tested
+        reached, how = tested(G, b.source_config["path"], self._coverage(source))
         return hotspots(G, b.source_config["path"], GitHistory(b.source_config["path"], store_for(b.storage_dir)),
-                        target=target, days=days, limit=limit)
+                        target=target, days=days, limit=limit, reached=reached, tests_from=how)
 
 
 def _cmd_history(args, build_manager, muted) -> int:
