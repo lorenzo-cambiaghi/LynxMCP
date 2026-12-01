@@ -300,14 +300,110 @@ def _format_dead_code(source: str, d: dict) -> str:
     return "\n".join(lines)
 
 
+def _rule_name(rule: str) -> str:
+    from .findings import RULES
+    return RULES[rule][0] if rule in RULES else rule.replace("_", " ")
+
+
+def _findings_head(d: dict) -> str:
+    f = d.get("findings") or {}
+    s = f.get("scan") or {}
+    marked = ", ".join(f"{n} {k.replace('_', ' ')}" for k, n in sorted((f.get("marked") or {}).items()))
+    return (f"{f.get('shown', 0)} findings, {f.get('in_changed', 0)} in code changed in {d.get('days')} days"
+            + (f"; marked: {marked}" if marked else "")
+            + f" ({s.get('files', 0)} files read, {s.get('parsed', 0)} parsed again, {s.get('ms', 0)} ms)")
+
+
+def _format_rule_checks(d: dict) -> list:
+    checks = d.get("rule_checks") or []
+    if not checks:
+        return ["  Rules not checked: too few files with a fix commit in the window to tell."]
+    parts = []
+    for c in checks:
+        verdict = "better than size" if c["beats_size"] else "no better than size"
+        parts.append(f"{_rule_name(c['rule'])} x{c['lift']} ({c['files']} files; the largest files x{c['size_lift']}: "
+                     f"{verdict})")
+    return ["  Each rule on this repository, files with a fix commit in the window against all files: "
+            + "; ".join(parts) + ". Today's code against past fixes: a fix may have shaped what a rule sees now."]
+
+
+def _format_finding(i, f: dict, indent: str = "  ") -> list:
+    from .health import step_and_gain
+    step, gain = step_and_gain(f)
+    mark = {"acknowledged": ", acknowledged", "resolved": ", marked resolved but still found"}.get(f.get("status"), "")
+    out = [f"{indent}{i}. [{f['severity']}] {_rule_name(f['rule'])}: {f['path']}:{f['line']}  {f['message']}{mark}",
+           f"{indent}   First step: {step} Gain: {gain}."]
+    tests = f.get("tests")
+    if tests:
+        out.append(f"{indent}   Tests to run: " + ", ".join(f"{t['label']} ({t['file']})" for t in tests) + ".")
+    elif f.get("untested"):
+        out.append(f"{indent}   No test reaches it: write one before the change.")
+    out.append(f"{indent}   {f.get('commits', 0)} commits and {f.get('fixes', 0)} fix commits in the window; "
+               f"id {f['id']}")
+    return out
+
+
+def _format_health_queue(head: str, d: dict) -> list:
+    q = d.get("queue") or {}
+    lines = [f"{head}: what to fix first, of {_findings_head(d)}."]
+    if q.get("now"):
+        lines.append(" Now (high or medium, in code that changes):")
+        for i, f in enumerate(q["now"], 1):
+            lines += _format_finding(i, f)
+    if q.get("next"):
+        lines.append(f" Next ({q['next_total']}" + (f", the first {len(q['next'])}" if q["next_total"] > len(q["next"])
+                                                   else "") + "):")
+        for i, f in enumerate(q["next"], 1):
+            lines += _format_finding(i, f)
+    if q.get("later_total"):
+        lines.append(f" Later ({q['later_total']}: code nobody changed in {d.get('days')} days, cheap to leave, "
+                     "or acknowledged), e.g.:")
+        for f in q["later"]:
+            lines.append(f"  - [{f['severity']}] {_rule_name(f['rule'])}: {f['path']}:{f['line']}  {f['message']}"
+                         f"  (id {f['id']})")
+    if not (q.get("now") or q.get("next") or q.get("later_total")):
+        lines.append("  Nothing to fix: no finding, or every one marked.")
+    lines += _format_rule_checks(d)
+    lines.append("  Mark one: mark='ID STATUS [note]', STATUS acknowledged, false_positive, resolved or open.")
+    return lines
+
+
+def _format_health_findings(head: str, d: dict) -> list:
+    lines = [f"{head}: {_findings_head(d)}."]
+    rule = None
+    for f in d.get("list") or []:
+        if f["rule"] != rule:
+            rule = f["rule"]
+            lines.append(f" {_rule_name(rule)} ({(d['findings'].get('by_rule') or {}).get(rule, 0)}):")
+        mark = f", {f['status'].replace('_', ' ')}" if f.get("status") not in (None, "open") else ""
+        lines.append(f"  [{f['severity']}] {f['path']}:{f['line']}  {f['message']}  (id {f['id']}{mark})")
+    shown = len(d.get("list") or [])
+    if shown < (d.get("findings") or {}).get("shown", 0):
+        lines.append(f"  ... the first {shown}, by severity; a folder narrows it.")
+    lines += _format_rule_checks(d)
+    return lines
+
+
 def _format_health(source: str, d: dict) -> str:
-    """Render a `health` answer: the hotspots, and how the ranking held up
-    against the repository's own bug history."""
+    """Render a `health` answer: the hotspots and how the ranking held up
+    against the repository's own bug history; or the findings, as a queue
+    of what to fix first or as a list."""
     head = f"health of {d.get('target')!r} in {source!r}"
+    pre = []
+    m = d.get("marked")
+    if m:
+        pre.append(f"Marked {m['id']} {m['status'].replace('_', ' ')}" + (f": {m['note']}" if m.get("note") else "")
+                   + ".")
+    view = d.get("view") or "hotspots"
+    if view == "queue":
+        return "\n".join(pre + _format_health_queue(head, d))
+    if view == "findings":
+        return "\n".join(pre + _format_health_findings(head, d))
     rows = d.get("files") or []
     if not rows:
-        return f"{head}: no code file changed in the last {d.get('days')} days."
-    lines = [f"{head}: hotspots, code both complex and changing "
+        return "\n".join(pre + [f"{head}: no code file changed in the last {d.get('days')} days."]
+                         + _findings_summary(d))
+    lines = pre + [f"{head}: hotspots, code both complex and changing "
              f"(score = commits in {d['days']} days x sqrt(1 + branches)), {d['files_scored']} files scored:"]
     for r in rows:
         worst = f"; most branched {r['max_function']} ({r['max_branches']})" if r.get("max_function") else ""
@@ -334,7 +430,16 @@ def _format_health(source: str, d: dict) -> str:
     elif c:
         lines.append(f"  Not checked: {c.get('reason')} ({c.get('files')} files, {c.get('fixed')} with a fix "
                      f"commit in the last {c.get('after')} days).")
-    return "\n".join(lines)
+    return "\n".join(lines + _findings_summary(d))
+
+
+def _findings_summary(d: dict) -> list:
+    f = d.get("findings")
+    if not f or not f.get("shown"):
+        return []
+    rules = ", ".join(f"{n} {_rule_name(r)}" for r, n in list((f.get("by_rule") or {}).items())[:6])
+    return [f"  Findings: {f['shown']} ({f.get('in_changed', 0)} in code changed in {d.get('days')} days): {rules}. "
+            "view='queue' says what to fix first."]
 
 
 def _format_change_risk(source: str, d: dict) -> str:

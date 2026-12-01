@@ -49,3 +49,29 @@ def reached_by_tests(G, root: str, depth: int = DEPTH) -> set:
             break
         frontier = nxt
     return {n for n in seen - in_tests if G.nodes[n].get("kind") == "function"}
+
+
+def tests_reaching(G, nodes, root: str, depth: int = DEPTH, limit: int = 3) -> list:
+    """The test functions that reach any of `nodes` through `calls` within
+    `depth` calls, nearest first: [{label, file, depth}]."""
+    root = os.path.normpath(os.path.abspath(str(root)))
+    seen = set(nodes)
+    frontier = [n for n in nodes if n in G]
+    found = []
+    for d in range(1, depth + 1):
+        nxt = []
+        for n in frontier:
+            for m, _, e in G.in_edges(n, data=True):
+                if e.get("relation") != "calls" or m in seen:
+                    continue
+                seen.add(m)
+                nxt.append(m)
+                md = G.nodes[m]
+                rel = _rel(md.get("file") or "", root) if md.get("file") else None
+                if md.get("kind") == "function" and rel is not None and is_test_path(rel):
+                    found.append({"label": md.get("label"), "file": rel, "depth": d})
+        if not nxt:
+            break
+        frontier = nxt
+    found.sort(key=lambda t: (t["depth"], t["file"], t["label"] or ""))
+    return found[:limit]

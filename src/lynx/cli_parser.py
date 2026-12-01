@@ -221,13 +221,18 @@ def _add_query_parsers(sub) -> None:
     sp_health = sub.add_parser(
         "health",
         help="Hotspots: files both complex and changing, and how that ranking held "
-             "up against this repository's fix commits.",
+             "up against this repository's fix commits; with --view queue, what to fix first.",
     )
     sp_health.add_argument("target", nargs="?", default="", metavar="PATH",
                            help="Folder to rank; omit for the whole source.")
     _common(sp_health, source_help="Codebase source with git and the graph.")
     sp_health.add_argument("--days", type=int, default=180, help="Window of commits (default 180).")
     sp_health.add_argument("--limit", type=int, default=20, help="How many files to list (default 20).")
+    sp_health.add_argument("--view", choices=["hotspots", "queue", "findings"], default="hotspots",
+                           help="hotspots (default); queue: the findings to fix first, with the first step, "
+                                "the gain and the tests to run; findings: all of them with their ids.")
+    sp_health.add_argument("--mark", metavar="'ID STATUS [NOTE]'",
+                           help="Give a finding a status: acknowledged, false_positive, resolved or open.")
 
     sp_dead = sub.add_parser(
         "dead-code",

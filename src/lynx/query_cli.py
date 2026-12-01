@@ -463,17 +463,21 @@ class _GitOnly:
         return dead_code_of(G, self.backends[source].source_config, target=target,
                             include_low=include_low, limit=limit)
 
-    def health(self, source, target="", days=180, limit=20):
-        from .health import hotspots
+    def health(self, source, target="", days=180, limit=20, view="hotspots", mark=None):
+        import contextlib
+        from .coverage import tested
+        from .findings import Store
+        from .health import report
         from .history import GitHistory, store_for
         b = self.backends[source]
         G = self._graph(source)
         if G is None:
             raise ValueError(f"source {source!r} has no graph on disk: health needs the branches it counts")
-        from .coverage import tested
-        reached, how = tested(G, b.source_config["path"], self._coverage(source))
-        return hotspots(G, b.source_config["path"], GitHistory(b.source_config["path"], store_for(b.storage_dir)),
-                        target=target, days=days, limit=limit, reached=reached, tests_from=how)
+        root = b.source_config["path"]
+        cov = self._coverage(source)
+        return report(lambda: contextlib.nullcontext(G), root, GitHistory(root, store_for(b.storage_dir)),
+                      Store(b.storage_dir), target=target, days=days, limit=limit, view=view, mark=mark,
+                      tested=lambda g: tested(g, root, cov))
 
 
 def _cmd_history(args, build_manager, muted) -> int:
@@ -638,7 +642,8 @@ def _cmd_health(args, build_manager, muted) -> int:
     ctx = _Ctx(manager, source, as_json)
     try:
         with muted(as_json):
-            data = manager.health(source, args.target, days=args.days, limit=args.limit)
+            data = manager.health(source, args.target, days=args.days, limit=args.limit,
+                                  view=getattr(args, "view", "hotspots"), mark=getattr(args, "mark", None))
     except Exception as e:
         return _failed(ctx, "health", e)
     return _deliver(ctx, "health", _format_health(source, data), data)

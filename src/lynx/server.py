@@ -1172,12 +1172,14 @@ def _register_combined_tools(mcp, manager, *, has_graph: bool = False):
             target: Annotated[str, Field(description=_param("health.target"))] = "",
             source: _SourceArg = None,
             days: Annotated[int, Field(description=_param("health.days"))] = 180,
+            view: Annotated[str, Field(description=_param("health.view"))] = "hotspots",
+            mark: Annotated[str, Field(description=_param("health.mark"))] = "",
         ) -> str:
             try:
                 src = _resolve_source(
                     manager, source, predicate=_has_git_and_graph, kind="codebase source with git and the graph"
                 )
-                out = manager.health(src, target, days=max(1, min(int(days), 3650)))
+                out = manager.health(src, target, days=max(1, min(int(days), 3650)), view=view, mark=mark or None)
             except Exception as e:
                 return f"Error: {e}"
             return _format_health(src, out)

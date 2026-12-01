@@ -572,7 +572,7 @@
         hx-target="#health-results"
         class="mt-3 p-4 bg-white border border-slate-200 rounded space-y-2">
     <div class="font-semibold text-slate-800 text-sm">health</div>
-    <div class="text-xs text-slate-500">Hotspots: files both complex and changing, and how that ranking held up against this repository's fix commits. Needs the graph.</div>
+    <div class="text-xs text-slate-500">Hotspots: files both complex and changing, and how that ranking held up against this repository's fix commits. The queue: the findings to fix first, each with its first step and the tests to run. Needs the graph.</div>
     <div class="flex gap-3 items-end">
       <div class="flex-1">
         <label class="block text-xs text-slate-600 mb-1">Folder (empty: the whole source)</label>
@@ -584,7 +584,23 @@
         <input type="number" name="days" value="180" min="1" max="3650"
                class="w-24 px-3 py-1.5 border border-slate-300 rounded text-sm">
       </div>
+      <div>
+        <label class="block text-xs text-slate-600 mb-1">View</label>
+        <select name="view" class="px-3 py-1.5 border border-slate-300 rounded text-sm">
+          <option value="hotspots">hotspots</option>
+          <option value="queue">fix first</option>
+          <option value="findings">all findings</option>
+        </select>
+      </div>
       <button type="submit" class="px-3 py-1.5 bg-orange-600 text-white rounded text-sm hover:bg-orange-700">Run</button>
+    </div>
+    <div class="flex gap-3 items-end">
+      <div class="flex-1">
+        <label class="block text-xs text-slate-600 mb-1">Mark a finding (its id, then acknowledged, false_positive, resolved or open, then a note)</label>
+        <input name="mark" placeholder="e.g. 3f9a0c21de false_positive generated code"
+               class="w-full px-3 py-2 border border-slate-300 rounded text-sm font-mono">
+      </div>
+      <button type="submit" class="px-3 py-1.5 bg-slate-600 text-white rounded text-sm hover:bg-slate-700">Mark</button>
     </div>
     <div id="health-results" class="mt-2"></div>
   </form>

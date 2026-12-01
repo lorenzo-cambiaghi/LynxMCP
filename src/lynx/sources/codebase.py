@@ -1431,17 +1431,20 @@ class CodebaseBackend(SourceBackend):
                       indexed_sha=self.graph.indexed_sha256 if self.graph is not None else None,
                       coverage=self.coverage() or None)
 
-    def health(self, target: str = "", days: int = 180, limit: int = 20) -> dict:
-        """The hotspots of the source, complex and changing, and the check
-        of that ranking against its own bug history (lynx/health.py)."""
+    def health(self, target: str = "", days: int = 180, limit: int = 20, view: str = "hotspots",
+               mark: str | None = None) -> dict:
+        """The hotspots of the source, complex and changing, the check of
+        that ranking against its own bug history, and its findings: what to
+        fix first, or the list (lynx/health.py, lynx/findings.py). `mark`
+        gives a finding a status: 'ID STATUS [note]'."""
         self._before_read()
         if self.graph is None:
             raise ValueError(f"source {self.name!r} has no graph: health needs the branches it counts")
-        from ..health import hotspots
-        G = self.graph.graph
-        reached, how = self.tested(G)
-        return hotspots(G, self.source_config["path"], self._git_history(),
-                        target=target, days=days, limit=limit, reached=reached, tests_from=how)
+        from ..findings import Store
+        from ..health import report
+        return report(lambda: self.graph.reading(60.0), self.source_config["path"], self._git_history(),
+                      Store(self.storage_dir), target=target, days=days, limit=limit, view=view, mark=mark,
+                      tested=self.tested)
 
     def dead_code(self, target: str = "", include_low: bool = False, limit: int = 100) -> dict:
         """The code nothing reaches: no edge in the graph, its name written

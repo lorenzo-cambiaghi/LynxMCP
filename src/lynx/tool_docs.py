@@ -143,7 +143,9 @@ TOOL_DESCRIPTIONS = {
     "health": (
         "Where the code is hardest to change safely: files both complex (branches) "
         "and changing (commits), ranked, with how the ranking held up against "
-        "this repository's own fix commits."
+        "this repository's own fix commits. view='queue': the findings (long or "
+        "deeply nested code, empty catches, repeats, queries in loops, per-frame "
+        "lookups) to fix first, each with its first step and the tests to run."
     ),
     "feedback": (
         "Report that the index could not answer you, before giving up. Appended to "
@@ -261,6 +263,8 @@ PARAM_DESCRIPTIONS = {
 
     "health.target": "Folder to rank; empty for the whole source.",
     "health.days": "Window of commits, in days.",
+    "health.view": "hotspots; queue: what to fix first; findings: all, with ids.",
+    "health.mark": "'ID STATUS [note]': acknowledged, false_positive, resolved or open.",
 }
 
 

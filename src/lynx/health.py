@@ -18,12 +18,19 @@ only the history before a cut-off date, how many of its top files had a fix
 commit after that date, against the share of all files that had one. The
 answer says how much the ranking is worth on this code, instead of claiming
 it. (The complexity used for the check is today's: a small leak, said so.)
+
+The findings (lynx/findings.py) come as a queue of what to fix first, each
+with its first step, its gain and the tests that reach it, and each rule is
+checked the same way: the share of its files with a fix commit, against all
+files and against as many of the largest files, so a rule that does no
+better than size says so.
 """
 from __future__ import annotations
 
 import math
 import os
 import time
+from collections import Counter
 
 from .file_kinds import SECONDARY_SUFFIXES, is_test_path
 
@@ -71,7 +78,8 @@ def _score(commits: int, branches: int) -> float:
 
 
 def hotspots(G, root: str, history, *, target: str = "", days: int = 180, limit: int = 20,
-             now: float | None = None, reached: set | None = None, tests_from: dict | None = None) -> dict:
+             now: float | None = None, reached: set | None = None, tests_from: dict | None = None,
+             index: dict | None = None) -> dict:
     """The files of `target` (a folder of the source, '' for all) ranked by
     score, and the check of the ranking against the bug history."""
     from .test_reach import reached_by_tests
@@ -80,7 +88,7 @@ def hotspots(G, root: str, history, *, target: str = "", days: int = 180, limit:
     t = (target or "").replace("\\", "/").strip("/")
     if t and t != ".":
         metrics = {p: m for p, m in metrics.items() if p == t or p.startswith(t + "/")}
-    index = history.commit_index(days=days, now=now)
+    index = index if index is not None else history.commit_index(days=days, now=now)
     commits = index["commits"]
     since = now - days * 86400
     rows = []
@@ -130,3 +138,140 @@ def check(metrics: dict, index: dict, *, days: int = 180, now: float | None = No
     return {"ok": True, "after": after, "top": top, "hits": hits, "files": files, "fixed": with_fix,
             "hit_rate": round(hits / top, 2), "base_rate": round(base, 2),
             "lift": round((hits / top) / base, 1) if base else None}
+
+
+# ----------------------------------------------------------------------
+# findings (lynx/findings.py): what to fix first, and what each rule is worth
+# ----------------------------------------------------------------------
+
+VIEWS = ("hotspots", "queue", "findings")
+QUEUE_NOW, QUEUE_NEXT, QUEUE_LATER = 10, 15, 5
+CHECK_MIN_FILES = 5
+
+
+def _recent(index: dict, days: int, now: float) -> dict:
+    """path -> (commits in the window, fix commits in the window)."""
+    since = now - days * 86400
+    commits = index["commits"]
+    out = {}
+    for p, ids in index["files"].items():
+        recent = [c for c in ids if commits[c][0] >= since]
+        out[p] = (len(recent), sum(1 for c in recent if commits[c][2]))
+    return out
+
+
+def fix_first(found: list, recent: dict, reached: set, marks: dict) -> dict:
+    """The findings as a queue. Now: high or medium in code that changed in
+    the window; next: the rest of the code that changed; later: code nobody
+    touched (cheap to leave), and what a person acknowledged. A finding
+    marked false positive is left out; one marked resolved that is still
+    found comes back. Within a bucket, by severity x sqrt(1 + commits),
+    half again when no test reaches it."""
+    from .findings import SEVERITY
+    now_, next_, later = [], [], []
+    for f in found:
+        status = (marks.get(f["id"]) or {}).get("status", "open")
+        if status == "false_positive":
+            continue
+        commits, fixes = recent.get(f["path"], (0, 0))
+        untested = f.get("node") is not None and f["node"] not in reached
+        item = {**f, "status": status, "commits": commits, "fixes": fixes, "untested": untested,
+                "priority": round(SEVERITY[f["severity"]] * math.sqrt(1 + commits) * (1.5 if untested else 1), 2)}
+        if status == "acknowledged" or not commits:
+            later.append(item)
+        elif SEVERITY[f["severity"]] >= 2:
+            now_.append(item)
+        else:
+            next_.append(item)
+    for bucket in (now_, next_, later):
+        bucket.sort(key=lambda i: (-i["priority"], i["path"], i["line"]))
+    # what does not fit in now waits in next
+    next_ = sorted(now_[QUEUE_NOW:] + next_, key=lambda i: (-i["priority"], i["path"], i["line"]))
+    return {"now": now_[:QUEUE_NOW], "next": next_[:QUEUE_NEXT], "next_total": len(next_),
+            "later": later[:QUEUE_LATER], "later_total": len(later)}
+
+
+def rule_checks(found: list, sizes: dict, recent: dict, days: int) -> list:
+    """Each rule on this repository: the share of its files with a fix
+    commit in the window, against all files and against the same number of
+    the largest files. Today's code against past fixes: a leak, said so."""
+    files = list(sizes)
+    if not files:
+        return []
+    fixed = {p: recent.get(p, (0, 0))[1] > 0 for p in files}
+    total_fixed = sum(fixed.values())
+    if total_fixed < CHECK_MIN_FILES:
+        return []
+    base = total_fixed / len(files)
+    by_size = sorted(files, key=lambda p: (-sizes[p], p))
+    by_rule: dict = {}
+    for f in found:
+        by_rule.setdefault(f["rule"], set()).add(f["path"])
+    out = []
+    for rule, paths in sorted(by_rule.items()):
+        n = len(paths)
+        if n < CHECK_MIN_FILES:
+            continue
+        rate = sum(fixed.get(p, False) for p in paths) / n
+        size_rate = sum(fixed[p] for p in by_size[:n]) / n
+        out.append({"rule": rule, "files": n, "lift": round(rate / base, 1), "size_lift": round(size_rate / base, 1),
+                    "beats_size": rate > size_rate})
+    return out
+
+
+def report(hold, root: str, history, store, *, target: str = "", days: int = 180, limit: int = 20,
+           view: str = "hotspots", mark: str | None = None, tested=None, now: float | None = None) -> dict:
+    """health with its findings. `hold()` gives a context that yields the
+    graph held still (the server's lock, or the graph itself); `tested(G)`
+    gives (functions the tests reach, where that comes from)."""
+    from . import findings as fd
+    from .test_reach import reached_by_tests, tests_reaching
+    if view not in VIEWS:
+        raise ValueError(f"view must be one of {', '.join(VIEWS)}")
+    now = now or time.time()
+    index = history.commit_index(days=days, now=now)
+    with hold() as G:
+        reached, how = tested(G) if tested else (reached_by_tests(G, root), {"from": "graph"})
+        out = hotspots(G, root, history, target=target, days=days, limit=limit, now=now, reached=reached,
+                       tests_from=how, index=index)
+        gv = fd.graph_view(G, root, target)
+    facts, scanned = fd.scan(gv, store)
+    found = fd.detect(gv, facts)
+    marks = store.marks()
+    if mark:
+        fid, status, note = fd.parse_mark(mark)
+        hit = next((f for f in found if f["id"] == fid), None)
+        if hit is None and fid not in marks:
+            raise ValueError(f"no finding {fid} in {out['target']!r}: health(view='findings') lists their ids")
+        store.mark(fid, status, note, hit)
+        marks = store.marks()
+        out["marked"] = {"id": fid, "status": status, "note": note}
+    recent = _recent(index, days, now)
+    hidden = Counter((marks.get(f["id"]) or {}).get("status") for f in found)
+    shown = [f for f in found if (marks.get(f["id"]) or {}).get("status") != "false_positive"]
+    out["view"] = view
+    out["findings"] = {"total": len(found), "shown": len(shown), "scan": scanned,
+                       "by_rule": dict(Counter(f["rule"] for f in shown).most_common()),
+                       "in_changed": sum(1 for f in shown if recent.get(f["path"], (0, 0))[0]),
+                       "marked": {k: v for k, v in hidden.items() if k}}
+    if view == "queue":
+        q = fix_first(found, recent, reached, marks)
+        with hold() as G:
+            for item in q["now"] + q["next"] + q["later"]:
+                if item.get("node") is not None:
+                    item["tests"] = tests_reaching(G, [item["node"]], root)
+        out["queue"] = q
+    elif view == "findings":
+        order = sorted(shown, key=lambda f: (-fd.SEVERITY[f["severity"]], f["rule"], f["path"], f["line"]))
+        out["list"] = [{**f, "status": (marks.get(f["id"]) or {}).get("status", "open")}
+                       for f in order[:max(limit, 50)]]
+    if view != "hotspots":
+        out["rule_checks"] = rule_checks(shown, {p: fx.get("lines") or 0 for p, fx in facts.items()}, recent, days)
+    return out
+
+
+def step_and_gain(f: dict) -> tuple:
+    """The first step and the gain of a finding, in words."""
+    from .findings import RULES, alternative
+    _name, step, gain = RULES[f["rule"]]
+    return step.format(sym=f.get("symbol") or f["path"], alt=alternative(f.get("token") or "")), gain

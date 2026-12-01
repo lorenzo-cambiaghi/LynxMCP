@@ -261,7 +261,10 @@ def test_config_tools_block(tmp_path):
 # 2026-12-01, last: recipe in standard, what a complete addition of another
 # one touches, learned from the commits that added its siblings: fitting new
 # code into a large codebase is what Lynx is for (13,709 / 21,511 measured).
-_WIRE_BUDGET = {"core": 6_650, "standard": 13_750, "full": 21_550}
+# 2026-12-01, later: health takes `view` and `mark`, the queue of findings to
+# fix first (each with its first step and the tests to run) and a person's
+# verdict on one by its id; full only (21,948 measured).
+_WIRE_BUDGET = {"core": 6_650, "standard": 13_750, "full": 22_000}
 _MAX_DESCRIPTION = 450
 
 

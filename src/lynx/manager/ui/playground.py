@@ -452,11 +452,13 @@ def _register_playground_routes(app) -> None:
         )
 
     @app.post("/api/playground/health")
-    def pg_health(source: str = Form(...), target: str = Form(""), days: int = Form(180)):
+    def pg_health(source: str = Form(...), target: str = Form(""), days: int = Form(180),
+                  view: str = Form("hotspots"), mark: str = Form("")):
         mgr, err = _mgr_or_err()
         if err: return err
         return _tool_text(
-            lambda: _format_health(source, mgr.health(source, target, days=max(1, int(days)))),
+            lambda: _format_health(source, mgr.health(source, target, days=max(1, int(days)), view=view,
+                                                      mark=mark.strip() or None)),
         )
 
     @app.post("/api/playground/dead_code")

@@ -625,9 +625,11 @@ class SourceManager:
         """The code nothing reaches in a codebase source."""
         return self._require_codebase(source).dead_code(target, include_low=include_low, limit=limit)
 
-    def health(self, source: str, target: str = "", days: int = 180, limit: int = 20) -> dict:
-        """The hotspots of a codebase source and the check of the ranking."""
-        return self._require_codebase(source).health(target, days=days, limit=limit)
+    def health(self, source: str, target: str = "", days: int = 180, limit: int = 20, view: str = "hotspots",
+               mark: str | None = None) -> dict:
+        """The hotspots of a codebase source, the check of the ranking, and
+        its findings as a queue or a list; `mark` sets a finding's status."""
+        return self._require_codebase(source).health(target, days=days, limit=limit, view=view, mark=mark)
 
     def change_risk(self, source: str, base: str | None = None) -> dict:
         """What a codebase source's uncommitted changes, or its branch since
