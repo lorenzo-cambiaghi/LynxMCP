@@ -102,6 +102,30 @@ file context hook gives a file's share and the functions none of whose
 lines ran, and `lynx coverage check --min N` fails a CI job under the
 minimum.
 
+What to fix first. `health` now reads the syntax tree of each code file
+for findings, in every language with a grammar: long functions, many
+parameters, deep nesting, large files, classes with many methods, empty
+catch blocks with no comment, blocks repeated in another place, files that
+import each other in a circle, and, inside loops, a regex built, a query
+sent, JSON parsed or a file opened on every pass; a blocking call in an
+async function (`time.sleep`, `.Result`, `readFileSync`); and what Unity's
+`Update` or Godot's `_process` does every frame: `GetComponent` and `Find`
+lookups, `new List`, LINQ, `Resources.Load` and `load`. A loop's iterable is
+read once and is not a finding. `health(view="queue")` (and `lynx health
+--view queue`) orders them: now, the high and medium ones in code that
+changed in the window; next, the rest of that code; later, code nobody
+touched, which costs little to leave. Each comes with its first step, its
+gain and the tests that reach it, or a word that none does. Every finding
+has an id made of its rule, file and symbol, so it survives edits above it,
+and `mark="ID false_positive why"` (also acknowledged, resolved, open) keeps
+a person's verdict; a finding marked resolved that is still found comes
+back. The facts of each file are kept by its hash, so a second scan parses
+only what changed: on a Unity project of 2,581 C# files the first scan took
+13 seconds and the next one about one. Each rule is then checked on the repository's own fix
+commits, against all files and against as many of its largest files, and
+the answer says when a rule does no better than size. The LynxManager
+playground has the views and a field to mark a finding.
+
 ### Changed
 
 Each thread parses with a tree-sitter parser of its own. The indexer, the
