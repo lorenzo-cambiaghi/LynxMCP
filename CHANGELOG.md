@@ -180,6 +180,24 @@ runs the checks, uploads the SARIF and comments on the pull request, and
 `ci/gitlab/lynx.gitlab-ci.yml` is a template to include in a GitLab
 pipeline.
 
+The structure of a codebase. `graph_query` has four more operations.
+`cycles` finds the folders and the files that depend on each other in a
+circle, by every reference the graph binds, and names for each the
+direction with the fewest references, where a cut costs least. `flows`
+lists the entry points (a `main`, a route handler such as `@app.get` or
+`[HttpGet]`, a command handler, a callback a game engine calls by name)
+with how much each reaches, and with a function given draws its tree of
+calls, each branch saying why it stops: code outside the source, a call
+bound by name to several functions, a function that calls nothing the
+graph binds, one already shown, or the depth. `rules` checks
+`.lynx-rules.json`, where a team writes what a part must not use (`not`)
+or the only things it may use (`only`), by path or by name for code outside
+the source, and lists every reference that breaks one with its line; the
+Architecture page draws those links dashed in purple, and `lynx ci
+--fail-on rules` fails a change that breaks a rule from the files it
+touches. `matrix` gives the references between folders at the first depth
+that splits the source.
+
 ### Changed
 
 Each thread parses with a tree-sitter parser of its own. The indexer, the
