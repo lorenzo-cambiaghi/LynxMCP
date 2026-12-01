@@ -1192,7 +1192,7 @@ lynx connect claude --url http://127.0.0.1:8791/mcp
 ```
 
 The server listens on the loopback interface only. `connect --url`
-registers it at user scope and adds the prompt hook as usual. Keep the
+registers it at user scope and adds the hooks as usual. Keep the
 server running while sessions use it: a session started while it is down
 lists Lynx as failed until `/mcp` reconnects it.
 
@@ -1235,6 +1235,51 @@ made each run read less, write less and need fewer API calls (10 instead of
 12 to 15). On a game of 214,000 lines, where every task named the code it
 was about, it saved nothing measurable: grep found the file in two to four
 calls anyway, and a map that pointed elsewhere made the search dearer.
+
+#### The file context hook
+
+When Claude reads a file Lynx indexes, or edits one, Claude Code calls the
+`file_context` tool with the file, the tool and the session. The first read
+of a file in a session adds a few lines about it: the files that use it,
+the files that usually change with it in the same commits, its fix commits
+and the functions they went to, its rank among the hotspots when it is near
+the top, and the tests that call into it, or that none reaches it. The
+functions of a fix are read from the file as that commit left it, so code
+added above them since does not move them. The first edit of a file adds
+the files that usually change with it and that the session has not edited
+yet, which is often the rest of a complete change, and the fixes that went
+to the code just edited. After that the file costs a lookup and adds
+nothing.
+
+Sessions also hear about each other. Each read and edit goes to a small log
+in the source's storage folder, shared by every Lynx process that serves the
+source: the one HTTP server all sessions use, or an owner and its
+followers. A session that reads or edits a file another session edited in
+the last hour hears which session, how long ago and which functions, once
+per new edit.
+
+`lynx connect claude` installs this hook with the prompt hook, and
+`--no-hook` leaves both out. By hand:
+
+```json
+{
+  "hooks": {
+    "PostToolUse": [
+      {"matcher": "Read|Edit|Write|MultiEdit", "hooks": [{"type": "mcp_tool",
+        "server": "lynx", "tool": "file_context", "input": {
+          "file_path": "${tool_input.file_path}", "tool": "${tool_name}",
+          "session": "${session_id}", "new_string": "${tool_input.new_string}"}}]}
+    ]
+  }
+}
+```
+
+Everything comes from the graph and git; no model is called. The ranking of
+the hotspots and the functions tests reach are worked out for the whole
+source in a thread, every ten minutes at most, and the hook never waits for
+them: until they are ready it leaves those two lines out. A graph that is
+being rebuilt leaves out what comes from the graph, and any failure adds
+nothing.
 
 #### The read guard
 
@@ -1753,15 +1798,16 @@ layers the tools in three profiles:
 
 | Profile | Tools | Size of `tools/list` |
 |---|---|---|
-| `core` | search, describe_symbol, module_summary, find_usages, impact, prompt_hook, read_guard | 6.0k characters, about 1,500 tokens |
-| `standard` (default) | core + find_definition, find_similar, graph_query, repo_overview, search_diff, history, change_risk | 11.9k characters, about 2,950 tokens |
-| `full` | all 24, adding deep_search, find_tests_for, export_graph, health, dead_code, doc_drift, feedback and the maintenance tools | 19.7k characters, about 4,900 tokens |
+| `core` | search, describe_symbol, module_summary, find_usages, impact, prompt_hook, read_guard, file_context | 6.6k characters, about 1,650 tokens |
+| `standard` (default) | core + find_definition, find_similar, graph_query, repo_overview, search_diff, history, change_risk | 12.4k characters, about 3,100 tokens |
+| `full` | all 25, adding deep_search, find_tests_for, export_graph, health, dead_code, doc_drift, feedback and the maintenance tools | 20.2k characters, about 5,050 tokens |
 
 Measured with a codebase source, graph and git enabled. Before the
 profiles existed the list weighed 30.7k characters, about 7,700 tokens.
-`prompt_hook` and `read_guard` are in every profile because the
-[prompt hook](#the-prompt-hook) and the [read guard](#the-read-guard) call
-them; the model is told not to. Claude Code defers MCP tools, so there they
+`prompt_hook`, `read_guard` and `file_context` are in every profile because
+the [prompt hook](#the-prompt-hook), the [read guard](#the-read-guard) and
+the [file context hook](#the-file-context-hook) call them; the model is told
+not to. Claude Code defers MCP tools, so there they
 cost their names only.
 
 Pick a profile in `config.json`, on the command line, or in the

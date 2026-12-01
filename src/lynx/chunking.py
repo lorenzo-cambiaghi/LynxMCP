@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import bisect
 import os
+import threading
 from pathlib import Path
 from typing import Callable, Optional
 
@@ -500,15 +501,21 @@ def grammar_extensions() -> list:
     return sorted(_EXT_TO_LANG)
 
 
-# Lazy parser cache — one Parser per language built on first use, then reused.
-_PARSER_CACHE: dict = {}
+# Lazy parser cache: one Parser per language and thread, built on first use,
+# then reused. Per thread because a tree-sitter parser holds the state of the
+# parse it is in: the indexer, the graph and the hooks of the server (which
+# parse a file as an old commit left it) parse in threads of their own.
+_PARSERS = threading.local()
 
 
 def _get_parser(lang_key: str) -> tree_sitter.Parser:
-    if lang_key not in _PARSER_CACHE:
+    cache = getattr(_PARSERS, "cache", None)
+    if cache is None:
+        cache = _PARSERS.cache = {}
+    if lang_key not in cache:
         rules = _LANG_RULES[lang_key]
-        _PARSER_CACHE[lang_key] = tree_sitter.Parser(rules["parser_factory"]())
-    return _PARSER_CACHE[lang_key]
+        cache[lang_key] = tree_sitter.Parser(rules["parser_factory"]())
+    return cache[lang_key]
 
 
 def _looks_like_objc(content: str) -> bool:

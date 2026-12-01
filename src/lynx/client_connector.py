@@ -429,24 +429,24 @@ def inspect_all_clients(
 
 def connect_client(client_key: str, *, hook: bool = True, **kw) -> ConnectResult:
     """Register Lynx in `client_key`'s MCP configuration (see `_connect_servers`)
-    and, for Claude Code at user scope, add the prompt hook unless `hook` is
+    and, for Claude Code at user scope, add the Lynx hooks unless `hook` is
     False. Keyword arguments as `_connect_servers`."""
     res = _connect_servers(client_key, **kw)
     if not (res.ok and hook and _claude_user_scope(res.client_key, kw)):
         return res
     name = _lynx_names((_read_json_dict(res.config_path)[0] or {}).get("mcpServers"))         if res.config_path is not None and res.config_path.exists() else []
-    added = install_prompt_hook(name[0] if name else "lynx", home=kw.get("home"),
-                                dry_run=kw.get("dry_run", False))
+    added = install_hooks(name[0] if name else "lynx", home=kw.get("home"),
+                          dry_run=kw.get("dry_run", False))
     return _joined(res, added)
 
 
 def disconnect_client(client_key: str, **kw) -> ConnectResult:
     """Remove Lynx from `client_key`'s configuration (see `_disconnect_servers`),
-    and for Claude Code at user scope its prompt hook too."""
+    and for Claude Code at user scope its hooks too."""
     res = _disconnect_servers(client_key, **kw)
     if not (res.ok and _claude_user_scope(res.client_key, kw)):
         return res
-    return _joined(res, remove_prompt_hook(home=kw.get("home")))
+    return _joined(res, remove_hooks(home=kw.get("home")))
 
 
 def _claude_user_scope(client_key: str, kw) -> bool:
@@ -699,16 +699,23 @@ def _disconnect_servers(
 
 
 # ---------------------------------------------------------------------------
-# Claude Code prompt hook
+# Claude Code hooks
 # ---------------------------------------------------------------------------
 #
-# A UserPromptSubmit hook of type `mcp_tool` that calls the `prompt_hook` tool
-# of the Lynx server Claude Code already runs: every request reaches the model
-# with the Lynx map of the code it is about (see prompt_hook.py for the
-# measured effect). It lives in the user's ~/.claude/settings.json, next to
+# Hooks of type `mcp_tool` that call tools of the Lynx server Claude Code
+# already runs. A UserPromptSubmit hook calls `prompt_hook`: every request
+# reaches the model with the Lynx map of the code it is about (see
+# prompt_hook.py for the measured effect). A PostToolUse hook on Read and the
+# edit tools calls `file_context`: the first read of a file brings who uses
+# it, what changes with it and where its fixes went, an edit brings what a
+# complete change also touches, and what other sessions edited (see
+# file_context.py). They live in the user's ~/.claude/settings.json, next to
 # the user-scope server entry `connect` registers.
 
 PROMPT_HOOK_TOOL = "prompt_hook"
+FILE_CONTEXT_TOOL = "file_context"
+_HOOK_TOOLS = frozenset({PROMPT_HOOK_TOOL, FILE_CONTEXT_TOOL})
+FILE_CONTEXT_MATCHER = "Read|Edit|Write|MultiEdit"
 
 
 def claude_settings_path(home: Optional[Path] = None) -> Path:
@@ -720,13 +727,27 @@ def prompt_hook_entry(server_name: str = "lynx") -> dict:
             "input": {"prompt": "${prompt}"}}
 
 
+def file_context_entry(server_name: str = "lynx") -> dict:
+    return {"type": "mcp_tool", "server": server_name, "tool": FILE_CONTEXT_TOOL,
+            "input": {"file_path": "${tool_input.file_path}", "tool": "${tool_name}",
+                      "session": "${session_id}", "new_string": "${tool_input.new_string}"}}
+
+
+def lynx_hook_groups(server_name: str = "lynx") -> dict:
+    """Event -> the hook group Lynx adds for it."""
+    return {
+        "UserPromptSubmit": {"hooks": [prompt_hook_entry(server_name)]},
+        "PostToolUse": {"matcher": FILE_CONTEXT_MATCHER, "hooks": [file_context_entry(server_name)]},
+    }
+
+
 def _is_lynx_hook(hook) -> bool:
     return (isinstance(hook, dict) and hook.get("type") == "mcp_tool"
-            and hook.get("tool") == PROMPT_HOOK_TOOL)
+            and hook.get("tool") in _HOOK_TOOLS)
 
 
 def _without_lynx_hook(groups: list) -> list:
-    """`groups` with Lynx's hook taken out; a group left with no hook goes."""
+    """`groups` with Lynx's hooks taken out; a group left with no hook goes."""
     out = []
     for group in groups:
         hooks = group.get("hooks") if isinstance(group, dict) else None
@@ -739,64 +760,71 @@ def _without_lynx_hook(groups: list) -> list:
     return out
 
 
-def _settings_groups(data: dict, dest: Path) -> Tuple[Optional[dict], Optional[list], Optional[str]]:
+def _settings_hooks(data: dict, dest: Path) -> Tuple[Optional[dict], Optional[str]]:
     hooks = data.get("hooks", {})
     if not isinstance(hooks, dict):
-        return None, None, f"`hooks` in {dest} is not a JSON object; refusing to overwrite."
-    groups = hooks.get("UserPromptSubmit", [])
-    if not isinstance(groups, list):
-        return None, None, f"`hooks.UserPromptSubmit` in {dest} is not a list; refusing to overwrite."
-    return hooks, groups, None
+        return None, f"`hooks` in {dest} is not a JSON object; refusing to overwrite."
+    for event in lynx_hook_groups():
+        if not isinstance(hooks.get(event, []), list):
+            return None, f"`hooks.{event}` in {dest} is not a list; refusing to overwrite."
+    return hooks, None
 
 
-def install_prompt_hook(server_name: str = "lynx", *, home: Optional[Path] = None,
-                        dry_run: bool = False) -> ConnectResult:
-    """Add (or update) Lynx's UserPromptSubmit hook in ~/.claude/settings.json,
-    keeping every other setting and hook; idempotent."""
+def install_hooks(server_name: str = "lynx", *, home: Optional[Path] = None,
+                  dry_run: bool = False) -> ConnectResult:
+    """Add (or update) Lynx's hooks in ~/.claude/settings.json, keeping
+    every other setting and hook; idempotent."""
     dest = claude_settings_path(home)
     data, err = _read_json_dict(dest)
     if err is not None or data is None:
         return ConnectResult(ok=False, client_key="claude", message=err or "Invalid settings",
                              config_path=dest)
-    hooks, groups, err = _settings_groups(data, dest)
+    hooks, err = _settings_hooks(data, dest)
     if err is not None:
         return ConnectResult(ok=False, client_key="claude", message=err, config_path=dest)
-    new_groups = _without_lynx_hook(groups) + [{"hooks": [prompt_hook_entry(server_name)]}]
-    if new_groups == groups:
+    new_hooks = dict(hooks)
+    for event, group in lynx_hook_groups(server_name).items():
+        new_hooks[event] = _without_lynx_hook(hooks.get(event, [])) + [group]
+    if new_hooks == hooks:
         return ConnectResult(ok=True, client_key="claude", config_path=dest,
-                             message=f"The Lynx prompt hook is already in {dest}.")
-    updated = {**data, "hooks": {**hooks, "UserPromptSubmit": new_groups}}
+                             message=f"The Lynx hooks are already in {dest}.")
+    updated = {**data, "hooks": new_hooks}
     if dry_run:
         return ConnectResult(ok=True, client_key="claude", config_path=dest, dry_run=True,
-                             message=f"[dry-run] Would add the Lynx prompt hook to {dest}",
+                             message=f"[dry-run] Would add the Lynx hooks to {dest}",
                              preview_json=json.dumps(updated, indent=2) + "\n")
     backup, write_err = _write_json_atomic(dest, updated)
     if write_err is not None:
         return ConnectResult(ok=False, client_key="claude", message=write_err, config_path=dest)
     return ConnectResult(ok=True, client_key="claude", config_path=dest, backup_path=backup,
-                         message=f"Added the Lynx prompt hook to {dest}.")
+                         message=f"Added the Lynx hooks to {dest}.")
 
 
-def remove_prompt_hook(*, home: Optional[Path] = None) -> ConnectResult:
-    """Take Lynx's hook out of ~/.claude/settings.json, and nothing else."""
+def remove_hooks(*, home: Optional[Path] = None) -> ConnectResult:
+    """Take Lynx's hooks out of ~/.claude/settings.json, and nothing else."""
     dest = claude_settings_path(home)
     if not dest.exists():
         return ConnectResult(ok=True, client_key="claude", config_path=dest,
-                             message="No Lynx prompt hook to remove.")
+                             message="No Lynx hook to remove.")
     data, err = _read_json_dict(dest)
     if err is not None or data is None:
         return ConnectResult(ok=False, client_key="claude", message=err or "Invalid settings",
                              config_path=dest)
-    hooks, groups, err = _settings_groups(data, dest)
+    hooks, err = _settings_hooks(data, dest)
     if err is not None:
         return ConnectResult(ok=False, client_key="claude", message=err, config_path=dest)
-    new_groups = _without_lynx_hook(groups)
-    if new_groups == groups:
+    new_hooks = dict(hooks)
+    for event in lynx_hook_groups():
+        if event not in hooks:
+            continue
+        kept = _without_lynx_hook(hooks[event])
+        if kept:
+            new_hooks[event] = kept
+        else:
+            del new_hooks[event]
+    if new_hooks == hooks:
         return ConnectResult(ok=True, client_key="claude", config_path=dest,
-                             message="No Lynx prompt hook to remove.")
-    new_hooks = {**hooks, "UserPromptSubmit": new_groups}
-    if not new_groups:
-        del new_hooks["UserPromptSubmit"]
+                             message="No Lynx hook to remove.")
     updated = {**data, "hooks": new_hooks}
     if not new_hooks:
         del updated["hooks"]
@@ -804,4 +832,4 @@ def remove_prompt_hook(*, home: Optional[Path] = None) -> ConnectResult:
     if write_err is not None:
         return ConnectResult(ok=False, client_key="claude", message=write_err, config_path=dest)
     return ConnectResult(ok=True, client_key="claude", config_path=dest, backup_path=backup,
-                         message=f"Removed the Lynx prompt hook from {dest}.")
+                         message=f"Removed the Lynx hooks from {dest}.")

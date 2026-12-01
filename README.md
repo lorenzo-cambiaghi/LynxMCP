@@ -23,7 +23,7 @@ uv tool install lynx-mcp       # or: pipx install lynx-mcp
 lynx connect claude
 ```
 
-Every project you open in Claude Code gets its own index, built in the background the first time. `lynx connect claude` also wires a prompt hook into `~/.claude/settings.json` so each request arrives with a compact map of relevant code (up to 12 locations with file, line range and signature) before the first turn. Pass `--no-hook` to skip it. Restart Claude Code (or run `/mcp`) and start asking questions.
+Every project you open in Claude Code gets its own index, built in the background the first time. `lynx connect claude` also wires two hooks into `~/.claude/settings.json`. With the first, each request arrives with a compact map of relevant code (up to 12 locations with file, line range and signature) before the first turn. With the second, the first time Claude reads or edits a file it gets a few lines on it: who uses it, what usually changes with it, where its past fixes went, which tests reach it, and what another session edited there in the last hour. Pass `--no-hook` to skip both. Restart Claude Code (or run `/mcp`) and start asking questions.
 
 Prefer to test it in a single project first?
 
@@ -32,11 +32,15 @@ claude mcp add lynx -- uvx --from lynx-mcp lynx serve .
 ```
 
 <details>
-<summary>Optional: add the prompt hook to just that project (<code>.claude/settings.json</code>)</summary>
+<summary>Optional: add the hooks to just that project (<code>.claude/settings.json</code>)</summary>
 
 ```json
-{"hooks": {"UserPromptSubmit": [{"hooks": [{"type": "mcp_tool", "server": "lynx",
-  "tool": "prompt_hook", "input": {"prompt": "${prompt}"}}]}]}}
+{"hooks": {
+  "UserPromptSubmit": [{"hooks": [{"type": "mcp_tool", "server": "lynx",
+    "tool": "prompt_hook", "input": {"prompt": "${prompt}"}}]}],
+  "PostToolUse": [{"matcher": "Read|Edit|Write|MultiEdit", "hooks": [{"type": "mcp_tool",
+    "server": "lynx", "tool": "file_context", "input": {"file_path": "${tool_input.file_path}",
+    "tool": "${tool_name}", "session": "${session_id}", "new_string": "${tool_input.new_string}"}}]}]}}
 ```
 
 </details>
@@ -165,7 +169,7 @@ Single-shot retrieval quality on three public codebases in three languages, usin
 **Key takeaways:**
 - **Behavioural queries (Django, Json.NET):** Lynx puts the right file first far more often (**70% vs 45%** on Django, **67% vs 33%** on Json.NET) because it matches intent, not just literal tokens.
 - **Exact-name queries (Guava):** when class names like `BloomFilter` or `RateLimiter` already match the question's wording, keyword grep edges ahead, and the two work best side by side.
-- **Compact context:** `search(outline=true)` returns signatures and first doc lines instead of full bodies (**2.4× smaller**, [measured](docs/OUTLINE.md)), and three tool profiles keep schema overhead bounded (`core`: 6.0k chars, `standard`: 11.9k, `full`: 19.7k).
+- **Compact context:** `search(outline=true)` returns signatures and first doc lines instead of full bodies (**2.4× smaller**, [measured](docs/OUTLINE.md)), and three tool profiles keep schema overhead bounded (`core`: 6.6k chars, `standard`: 12.4k, `full`: 20.2k).
 
 <details>
 <summary><b>Commands to reproduce all three benchmarks</b></summary>
@@ -232,14 +236,14 @@ The tool surface is fixed regardless of how many sources you configure, split in
 
 | Profile | Tools | Schema size |
 |---|---|---|
-| `core` (7) | `search`, `describe_symbol`, `module_summary`, `find_usages`, `impact`, plus the two hook tools (`prompt_hook`, `read_guard`) | ~1,500 tokens |
-| `standard` (14, default) | `core` + `find_definition`, `find_similar`, `graph_query`, `repo_overview`, `search_diff`, `history`, `change_risk` | ~2,950 tokens |
-| `full` (24) | `standard` + `deep_search`, `find_tests_for`, `export_graph`, `health`, `dead_code`, `doc_drift`, `feedback`, `list_sources`, `get_rag_status`, `update_source_index` | ~4,900 tokens |
+| `core` (8) | `search`, `describe_symbol`, `module_summary`, `find_usages`, `impact`, plus the three hook tools (`prompt_hook`, `read_guard`, `file_context`) | ~1,650 tokens |
+| `standard` (15, default) | `core` + `find_definition`, `find_similar`, `graph_query`, `repo_overview`, `search_diff`, `history`, `change_risk` | ~3,100 tokens |
+| `full` (25) | `standard` + `deep_search`, `find_tests_for`, `export_graph`, `health`, `dead_code`, `doc_drift`, `feedback`, `list_sources`, `get_rag_status`, `update_source_index` | ~5,050 tokens |
 
 Select a profile with `--profile core|standard|full`, `LYNX_TOOL_PROFILE`, or `tools.profile` / `tools.include` in `config.json`. Every tool is also a CLI subcommand (`lynx search ...`, `lynx find-definition ApplyDamage`, `lynx impact ApplyDamage`, `lynx graph query --op callers --symbol ApplyDamage`) with `--json` for scripts.
 
 <details>
-<summary><b>All 24 tools and what each answers</b></summary>
+<summary><b>All 25 tools and what each answers</b></summary>
 
 | Tool | Profile | What it answers |
 |---|---|---|
@@ -250,6 +254,7 @@ Select a profile with `--profile core|standard|full`, `LYNX_TOOL_PROFILE`, or `t
 | `impact(symbol)` | core | Transitive blast radius through the call graph with hop distance, plus tests to re-run. |
 | `prompt_hook(prompt)` | core | Called by Claude Code's `UserPromptSubmit` hook (not the model) to prepend a compact map of relevant code. |
 | `read_guard(file_path?, offset?, limit?, command?)` | core | Optional `PreToolUse` hook on `Read` / `Bash` (not for the model): refuses a read of more than 200 lines of an indexed file once, with the file's outline; the same read asked again goes through. |
+| `file_context(file_path?, tool?, session?, new_string?)` | core | Called by Claude Code's `PostToolUse` hook on `Read` and the edit tools (not the model): once per file and session, the file's users, co-changing files, fix commits and the functions they touched, hotspot rank and tests; at an edit, the co-changing files not edited yet; and other sessions' recent edits of the file. |
 | `find_definition(symbol)` | standard | Where a symbol is defined: full body for the top match, signatures for the rest. |
 | `find_similar(snippet)` | standard | Checks whether a draft duplicates existing code and ranks similar implementations. |
 | `graph_query(operation, symbol?, depth?)` | standard | `callers`, `callees`, `subclasses`, `superclasses` (the whole hierarchy in one call with `depth` 1-10), `imports`, `neighbors`, `shortest_path`, `overview`, `surprising_connections`, `audit` (a C# package's SOLID findings, each with the files its refactor touches), `status`. |

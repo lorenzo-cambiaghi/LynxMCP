@@ -18,7 +18,7 @@ from . import __version__
 from .tool_profiles import PROFILES
 
 # Counted, not written: the help said 5/10/17 after the two hook tools
-# (prompt_hook, read_guard) joined every profile.
+# (prompt_hook, read_guard) joined every profile; file_context made three.
 _PROFILE_SIZES = ", ".join(
     f"{name} ({len(PROFILES[name])}{', default' if name == 'standard' else ''})"
     for name in ("core", "standard", "full"))
@@ -277,8 +277,8 @@ def _build_parser() -> argparse.ArgumentParser:
     sp_serve.add_argument("--config", "-c", metavar="PATH")
     sp_serve.add_argument(
         "--profile", choices=["core", "standard", "full"],
-        help=f"Which tools to expose: {_PROFILE_SIZES}, each with the two "
-             "hook tools prompt_hook and read_guard. Overrides "
+        help=f"Which tools to expose: {_PROFILE_SIZES}, each with the three "
+             "hook tools prompt_hook, read_guard and file_context. Overrides "
              "LYNX_TOOL_PROFILE and tools.profile in config.json.",
     )
     sp_serve.add_argument(
@@ -830,8 +830,9 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     sp_connect.add_argument(
         "--no-hook", action="store_true",
-        help="Claude Code only: do not add the prompt hook that gives every request "
-             "the Lynx map of the code it is about (~/.claude/settings.json).",
+        help="Claude Code only: do not add the hooks (~/.claude/settings.json) that "
+             "give every request the Lynx map of the code it is about, and each file "
+             "read or edited its users, history, tests and other sessions' edits.",
     )
     sp_connect.add_argument(
         "--disconnect", action="store_true",

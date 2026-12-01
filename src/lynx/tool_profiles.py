@@ -27,6 +27,7 @@ ALL_TOOLS: Tuple[str, ...] = (
     "search",
     "prompt_hook",
     "read_guard",
+    "file_context",
     "deep_search",
     "graph_query",
     "find_definition",
@@ -58,6 +59,9 @@ CORE_TOOLS: Tuple[str, ...] = (
     "prompt_hook",
     # Not for the model either: the PreToolUse hook on Read (read_guard.py).
     "read_guard",
+    # Nor this one: the PostToolUse hook on Read and the edit tools
+    # (file_context.py).
+    "file_context",
     "describe_symbol",
     # A file as signatures and doc lines: what an agent reads instead of
     # opening a file it does not know yet. Works without the graph.

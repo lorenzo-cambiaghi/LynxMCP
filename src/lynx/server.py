@@ -553,20 +553,12 @@ def _register_search_tools(mcp, manager):
 
         def _indexed(path):
             """(source name, relative path, line count) of an indexed file."""
-            target = _Path(path).resolve()
-            for name, backend in manager.backends.items():
-                rag = getattr(backend, "rag", None)
-                if getattr(backend, "type_name", "") != "codebase" or rag is None:
-                    continue
-                if not target.is_file() or not rag.is_supported(str(target)):
-                    continue
-                rel = target.relative_to(_Path(rag.codebase_path).resolve()).as_posix()
-                fragments = getattr(rag, "ignored_path_fragments", ()) or ()
-                if any(f.strip("/") and f"/{f.strip('/')}/" in f"/{rel}" for f in fragments):
-                    continue
-                with open(target, encoding="utf-8", errors="replace") as fh:
-                    return name, rel, sum(1 for _ in fh)
-            return None
+            found = _source_file(manager, path)
+            if not found:
+                return None
+            name, rel, target = found
+            with open(target, encoding="utf-8", errors="replace") as fh:
+                return name, rel, sum(1 for _ in fh)
 
         def _seen(key):
             if key in refused_reads:
@@ -599,6 +591,30 @@ def _register_search_tools(mcp, manager):
                           lambda: _format_module_summary(rel, manager.module_summary(name, rel)), _seen)
         except Exception as e:
             print(f"[server] read_guard: read let through ({e})", file=sys.stderr)
+            return "{}"
+
+    @mcp.tool(name="file_context", description=_tool_desc("file_context"), annotations=_ANN_READ)
+    def _file_context(
+        file_path: Annotated[str, Field(description=_param("file_context.file_path"))] = "",
+        tool: Annotated[str, Field(description=_param("file_context.tool"))] = "",
+        session: Annotated[str, Field(description=_param("file_context.session"))] = "",
+        new_string: Annotated[str, Field(description=_param("file_context.new_string"))] = "",
+    ) -> str:
+        # Called by Claude Code's PostToolUse hook on Read and the edit tools
+        # (type mcp_tool), not by the model: see file_context.py. Whatever
+        # goes wrong, the answer is "{}" and the agent goes on unaware.
+        from .file_context import decide
+        try:
+            found = _source_file(manager, file_path) if file_path else None
+            if not found:
+                return "{}"
+            name, rel, _target = found
+            backend = manager.backends[name]
+            return decide(tool, rel, session, backend.session_log(),
+                          lambda: backend.file_context(rel),
+                          symbols=lambda: backend.edited_symbols(rel, new_string))
+        except Exception as e:
+            print(f"[server] file_context: nothing added ({e})", file=sys.stderr)
             return "{}"
 
     _desc_deep = _tool_desc("deep_search")
@@ -1133,6 +1149,31 @@ def _register_combined_tools(mcp, manager, *, has_graph: bool = False):
             return _format_health(src, out)
 
 
+def _source_file(manager, path: str):
+    """(source name, path relative to it, resolved path) of a file a
+    codebase source indexes, or None: outside every source, of a kind it
+    does not index, or under one of its ignored folders."""
+    from pathlib import Path as _Path
+    target = _Path(path).resolve()
+    if not target.is_file():
+        return None
+    for name, backend in manager.backends.items():
+        rag = getattr(backend, "rag", None)
+        if getattr(backend, "type_name", "") != "codebase" or rag is None:
+            continue
+        if not rag.is_supported(str(target)):
+            continue
+        try:
+            rel = target.relative_to(_Path(rag.codebase_path).resolve()).as_posix()
+        except ValueError:
+            continue  # another source's file: the next source may hold it
+        fragments = getattr(rag, "ignored_path_fragments", ()) or ()
+        if any(f.strip("/") and f"/{f.strip('/')}/" in f"/{rel}" for f in fragments):
+            continue
+        return name, rel, target
+    return None
+
+
 def _freshness_note(manager, source: str | None = None) -> str:
     """One line naming the sources whose index is behind the files, or "".
     With `source` (the call asked about one), that source alone."""
@@ -1187,7 +1228,7 @@ class LynxServer(FastMCP):
     freshness_of = None
     # Their answers are JSON for a hook, are about the index's state already,
     # or come from git and the files themselves, not from the index.
-    _NO_FRESHNESS_NOTE = frozenset({"prompt_hook", "read_guard", "get_rag_status", "list_sources",
+    _NO_FRESHNESS_NOTE = frozenset({"prompt_hook", "read_guard", "file_context", "get_rag_status", "list_sources",
                                     "update_source_index", "feedback", "history", "doc_drift"})
     # Tools that read every file of a source or its whole git history: tens
     # of seconds on a large one, minutes for a first read of a long history.

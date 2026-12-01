@@ -109,6 +109,7 @@ TOOL_TO_CLI = {
     # sentence at a time.
     "prompt_hook": None,
     "read_guard": None,
+    "file_context": None,
 }
 
 
@@ -142,6 +143,7 @@ TOOL_TO_UI = {
     # Called by a hook, not by a person: nothing to try by hand.
     "prompt_hook": None,
     "read_guard": None,
+    "file_context": None,
 }
 
 
@@ -189,8 +191,8 @@ def test_the_whole_tool_surface_is_covered(registered_tools):
     every tool but `feedback` and the hook's `prompt_hook` is reachable from
     a terminal."""
     reachable = {t for t in registered_tools if TOOL_TO_CLI.get(t) is not None}
-    assert reachable == registered_tools - {"feedback", "prompt_hook", "read_guard"}
-    assert len(registered_tools) == 24, (
+    assert reachable == registered_tools - {"feedback", "prompt_hook", "read_guard", "file_context"}
+    assert len(registered_tools) == 25, (
         f"the tool surface changed ({len(registered_tools)} tools); "
         f"re-check the CLI mapping"
     )
@@ -271,5 +273,5 @@ def test_both_surfaces_cover_the_same_tools(registered_tools):
     true while the UI quietly isn't."""
     cli = {t for t in registered_tools if TOOL_TO_CLI.get(t) is not None}
     ui = {t for t in registered_tools if TOOL_TO_UI.get(t) is not None}
-    assert ui == registered_tools - {"prompt_hook", "read_guard"}
-    assert cli == registered_tools - {"feedback", "prompt_hook", "read_guard"}
+    assert ui == registered_tools - {"prompt_hook", "read_guard", "file_context"}
+    assert cli == registered_tools - {"feedback", "prompt_hook", "read_guard", "file_context"}

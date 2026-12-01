@@ -80,6 +80,20 @@ def _rename(path: str):
     return unquote_git_path(old), unquote_git_path(new)
 
 
+_HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@", re.M)
+
+
+def hunk_ranges(diff: str) -> list:
+    """The (first, last) lines each hunk of a unified diff changed on its
+    new side; a hunk that only removed lines marks the line it removed
+    them at."""
+    out = []
+    for m in _HUNK.finditer(diff or ""):
+        start, count = int(m.group(1)), int(m.group(2) if m.group(2) is not None else 1)
+        out.append((max(start, 1), max(start, 1) + max(count, 1) - 1))
+    return out
+
+
 def store_for(source_storage_dir) -> Path:
     """Where a source's history lives: next to its index."""
     return Path(source_storage_dir) / "history" / "history.sqlite"
@@ -146,6 +160,21 @@ class GitHistory:
     def _meta(self, db, key):
         row = db.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
         return row[0] if row else None
+
+    def is_ready(self) -> bool:
+        """Whether the store has read the history once: the first read of a
+        long history takes tens of seconds, the next ones read what is new."""
+        if not self.store_path.exists():
+            return False
+        try:
+            db = sqlite3.connect(str(self.store_path), timeout=5)
+            try:
+                row = db.execute("SELECT value FROM meta WHERE key = 'head'").fetchone()
+            finally:
+                db.close()
+        except sqlite3.Error:
+            return False
+        return bool(row and row[0])
 
     def update(self) -> dict:
         """Read the commits since the last update (all of them the first
@@ -360,6 +389,66 @@ class GitHistory:
             return out
         finally:
             db.close()
+
+    def fix_hunks(self, target: str, limit: int = 6) -> list:
+        """The latest `limit` fix commits of a source file, each with its
+        time, subject, the file as that commit left it and the line ranges
+        it changed there: what tells which functions the fixes went to.
+        A commit made when the file had another name is skipped."""
+        self.update()
+        path, _ = self._target(target)
+        db = self._connect()
+        try:
+            rows = db.execute(
+                "SELECT DISTINCT c.hash, c.ts, c.subject FROM changes ch JOIN commits c ON c.id = ch.commit_id"
+                " WHERE ch.path = ? AND c.fix = 1 ORDER BY c.ts DESC LIMIT ?", (path, limit)).fetchall()
+        finally:
+            db.close()
+        if not rows:
+            return []
+        # Two git processes for all of them: one diff, one batch of blobs
+        # (on Windows a git process costs tens of milliseconds by itself).
+        shas = [sha for sha, _ts, _s in rows]
+        diffs = {}
+        out_text = self._git("show", "-U0", "--no-color", f"--format={_SEP_RECORD}%H", *shas,
+                             "--", f":(top){path}", check=False)
+        for record in out_text.split(_SEP_RECORD):
+            sha, _, diff = record.partition("\n")
+            if sha.strip():
+                diffs[sha.strip()] = diff
+        contents = self._blobs([f"{sha}:{path}" for sha in shas])
+        out = []
+        for (sha, ts, subject), content in zip(rows, contents):
+            ranges = hunk_ranges(diffs.get(sha, ""))
+            if content and ranges:
+                out.append({"commit": sha[:10], "date": ts, "subject": subject,
+                            "content": content, "ranges": ranges})
+        return out
+
+    def _blobs(self, specs: list) -> list:
+        """The text of each `rev:path` (None for one git does not have), read
+        by one `git cat-file --batch`."""
+        try:
+            r = subprocess.run(["git", "-C", self.source, "cat-file", "--batch"],
+                               input=("\n".join(specs) + "\n").encode("utf-8"), capture_output=True,
+                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        except FileNotFoundError as e:
+            raise GitHistoryError("git is not installed or not on PATH") from e
+        data, at, out = r.stdout, 0, []
+        for _spec in specs:
+            end = data.find(b"\n", at)
+            if end < 0:
+                out.append(None)
+                continue
+            header = data[at:end].split()
+            at = end + 1
+            if len(header) < 3 or header[-1] == b"missing" or not header[2].isdigit():
+                out.append(None)
+                continue
+            size = int(header[2])
+            out.append(data[at:at + size].decode("utf-8", errors="replace"))
+            at += size + 1
+        return out
 
     def recent_sizes(self, n: int = 200) -> list:
         """(lines changed, files touched) of the source's last `n` commits."""

@@ -338,6 +338,31 @@ def test_no_hook_and_other_clients_leave_claude_settings_alone(tmp_path):
     assert not (tmp_path / ".claude" / "settings.json").exists()
 
 
+def test_connect_claude_adds_the_file_context_hook_after_read_and_edits(tmp_path):
+    mine = {"matcher": "Bash", "hooks": [{"type": "command", "command": "echo after"}]}
+    (tmp_path / ".claude").mkdir()
+    (tmp_path / ".claude" / "settings.json").write_text(json.dumps({
+        "hooks": {"PostToolUse": [mine]}}), encoding="utf-8")
+    _, which, run = _fake_claude_cli()
+
+    res = connect_client("claude", repo_path=tmp_path, home=tmp_path, python_exe="/py", which=which, runner=run)
+
+    assert res.ok, res.message
+    groups = _settings(tmp_path)["hooks"]["PostToolUse"]
+    assert groups[0] == mine
+    # The fields Claude Code fills in (probed 2026-12-01): the file, the
+    # tool, the session, and the text an Edit wrote.
+    assert groups[1] == {"matcher": "Read|Edit|Write|MultiEdit", "hooks": [{
+        "type": "mcp_tool", "server": "lynx", "tool": "file_context",
+        "input": {"file_path": "${tool_input.file_path}", "tool": "${tool_name}",
+                  "session": "${session_id}", "new_string": "${tool_input.new_string}"}}]}
+
+    res = disconnect_client("claude", home=tmp_path, which=which, runner=run)
+
+    assert res.ok, res.message
+    assert _settings(tmp_path) == {"hooks": {"PostToolUse": [mine]}}
+
+
 def test_corrupt_claude_settings_are_not_overwritten(tmp_path):
     (tmp_path / ".claude").mkdir()
     bad = (tmp_path / ".claude" / "settings.json")

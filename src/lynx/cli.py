@@ -10,7 +10,7 @@ Subcommands:
   source          - add / remove a source in config.json (no web UI needed)
   graph           - build, query, inspect, or export the knowledge graph
   connect         - register Lynx in an AI client's MCP config (and the
-                    Claude Code prompt hook); `--disconnect` undoes it
+                    Claude Code hooks); `--disconnect` undoes it
   update          - check for and install a newer Lynx
   manager         - setup wizard, doctor, extras installer, web UI
   migrate-config  - convert a v1 config.json to the v2 schema

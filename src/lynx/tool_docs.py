@@ -31,6 +31,9 @@ TOOL_DESCRIPTIONS = {
     "read_guard": (
         "Hook only, do not call: Claude Code's PreToolUse hooks on Read and Bash call it."
     ),
+    "file_context": (
+        "Hook only, do not call: Claude Code's PostToolUse hook on Read and edits calls it."
+    ),
     "deep_search": (
         "Escalation for when `search` came back weak or empty: runs 2-4 genuinely "
         "different phrasings of the same need and returns the first set that "
@@ -186,6 +189,10 @@ PARAM_DESCRIPTIONS = {
     "read_guard.offset": "Offset.",
     "read_guard.limit": "Limit.",
     "read_guard.command": "Bash command.",
+    "file_context.file_path": "File.",
+    "file_context.tool": "Tool.",
+    "file_context.session": "Session.",
+    "file_context.new_string": "Edit text.",
 
     "feedback.trying_to_do": "What you were trying to find or answer.",
     "feedback.tried": "Tools and queries you already tried.",

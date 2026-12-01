@@ -1445,6 +1445,175 @@ class CodebaseBackend(SourceBackend):
         self._before_read()
         return self._git_history().file_stats(days=days)
 
+    # ------------------------------------------------------------------
+    # The edit-time context hook (lynx/file_context.py)
+    # ------------------------------------------------------------------
+
+    # The ranking of the hotspots and the functions tests reach are read over
+    # the whole source: done in a thread, again after this many seconds.
+    _CONTEXT_TTL = 600.0
+    # The index of the graph's nodes by file follows the graph, but is not
+    # rebuilt more often than this while the watcher writes.
+    _INDEX_TTL = 60.0
+
+    def session_log(self):
+        """The log of what sessions read and edited, shared by every Lynx
+        process that serves this source (lynx/file_context.py)."""
+        log = self.__dict__.get("_session_log")
+        if log is None:
+            from ..file_context import SessionLog, store_for
+            log = self.__dict__["_session_log"] = SessionLog(store_for(self.storage_dir))
+        return log
+
+    def _context_cache(self) -> dict:
+        return self.__dict__.setdefault("_file_context", {
+            "lock": threading.Lock(), "index": None, "index_key": None, "index_at": 0.0,
+            "rank": None, "reached": None, "ranked_at": 0.0, "job": None, "spots": {}})
+
+    def _git_enabled(self) -> bool:
+        return bool((self.source_config.get("git_integration") or {}).get("enabled"))
+
+    def _start_ranking(self) -> None:
+        """Rank the hotspots and find what tests reach, in a thread, when
+        the last ranking is older than _CONTEXT_TTL; a hook call never waits
+        for it, and goes without the rank until it is there."""
+        cache = self._context_cache()
+        with cache["lock"]:
+            job = cache["job"]
+            if (job is not None and job.is_alive()) or (
+                    cache["ranked_at"] and time.time() - cache["ranked_at"] < self._CONTEXT_TTL):
+                return
+
+            def run():
+                try:
+                    from ..file_context import ranking
+                    from ..health import file_metrics
+                    from ..pause import wait_while_paused
+                    from ..test_reach import reached_by_tests
+                    wait_while_paused("graph")
+                    root = self.source_config["path"]
+                    with self.graph.reading(60.0) as G:
+                        reached = reached_by_tests(G, root)
+                        metrics = file_metrics(G, root, reached) if self._git_enabled() else None
+                    cache["reached"] = reached
+                    if metrics is not None:
+                        cache["rank"] = ranking(metrics, self._git_history().file_stats(days=180))
+                except Exception as e:
+                    print(f"[context] {self.name}: no hotspot ranking ({e})", file=sys.stderr)
+                finally:
+                    cache["ranked_at"] = time.time()
+
+            cache["job"] = threading.Thread(target=run, daemon=True, name=f"lynx-context-{self.name}")
+            cache["job"].start()
+
+    def file_context(self, rel: str, *, graph_wait: float = 1.0, days: int = 180) -> dict:
+        """What the hook says about a source file (lynx/file_context.py):
+        its users and tests from the graph, its history from git, its rank
+        among the hotspots once the thread has it. A graph busy for longer
+        than `graph_wait` seconds (a rebuild) leaves its part out."""
+        self._before_read()
+        from .. import file_context as fc
+        root = self.source_config["path"]
+        abs_path = os.path.join(root, rel)
+        facts: dict = {"days": days}
+        cache = self._context_cache()
+        if self.graph is not None:
+            now = time.time()
+            try:
+                with self.graph.reading(graph_wait) as G:
+                    key = getattr(self.graph, "version", None)
+                    stale = key != cache["index_key"] and now - cache["index_at"] > self._INDEX_TTL
+                    if cache["index"] is None or stale:
+                        cache["index"], cache["index_key"], cache["index_at"] = fc.file_index(G), key, now
+                    facts.update(fc.graph_facts(G, abs_path, root, cache["index"], cache["reached"]))
+            except TimeoutError:
+                pass
+            self._start_ranking()
+        if self._git_enabled():
+            h = self._git_history()
+            if not h.is_ready():
+                # The first read of a long history takes tens of seconds (23 s
+                # for 6,765 commits): read it in a thread, and say nothing
+                # from git until it is there.
+                self._read_history_once(h)
+                return facts
+            s = h.summary(rel, days=days)
+            for k in ("commits", "recent_commits", "authors", "bus_factor", "fix_commits"):
+                facts[k] = s.get(k) or 0
+            facts["fixes"] = s.get("fixes") or []
+            facts["partners"] = s.get("co_changes") or []
+            if s.get("fix_commits"):
+                spots = self._fix_spots(rel, h, (rel, s["fix_commits"], s["fixes"][0]["commit"]))
+                if spots is not None:
+                    facts["fix_spots"] = spots
+            if cache["rank"] and rel in cache["rank"]:
+                facts["rank"] = cache["rank"][rel]
+        return facts
+
+    def _read_history_once(self, history) -> None:
+        cache = self._context_cache()
+        with cache["lock"]:
+            job = cache.get("history_job")
+            if job is not None and job.is_alive():
+                return
+
+            def run():
+                try:
+                    from ..pause import wait_while_paused
+                    wait_while_paused("history")
+                    history.update()
+                except Exception as e:
+                    print(f"[context] {self.name}: no history ({e})", file=sys.stderr)
+
+            cache["history_job"] = threading.Thread(target=run, daemon=True, name=f"lynx-history-{self.name}")
+            cache["history_job"].start()
+
+    # How long a hook call waits for the functions of a file's fixes: each
+    # fix is the file parsed as that commit left it, 2.9 s for six fixes of
+    # a 1,300-line file. Past this they come from a thread, for the next read.
+    _SPOTS_WAIT = 0.5
+
+    def _fix_spots(self, rel: str, history, key, wait: float | None = None) -> list | None:
+        """The functions the file's latest fix commits touched, parsed as
+        each commit left the file, kept until another fix comes; None when
+        the thread working them out has not finished in `wait` seconds."""
+        cache = self._context_cache()
+        spots, jobs = cache["spots"], cache.setdefault("spot_jobs", {})
+        if key in spots:
+            return spots[key]
+        with cache["lock"]:
+            job = jobs.get(key)
+            if job is None:
+                def run():
+                    try:
+                        from ..file_context import fix_spots
+                        from ..graph.extractor import extract_file
+                        abs_path = os.path.join(self.source_config["path"], rel)
+                        spots[key] = fix_spots(history.fix_hunks(rel),
+                                               lambda c: (extract_file(abs_path, c) or {}).get("nodes", []))
+                    except Exception as e:
+                        print(f"[context] {self.name}: no fix functions for {rel} ({e})", file=sys.stderr)
+                        spots[key] = []
+                job = jobs[key] = threading.Thread(target=run, daemon=True, name=f"lynx-fixes-{self.name}")
+                job.start()
+        job.join(self._SPOTS_WAIT if wait is None else wait)
+        return spots.get(key)
+
+    def edited_symbols(self, rel: str, new_string: str) -> list:
+        """The functions of a source file that now hold the text an edit
+        wrote, from the file as it is on disk."""
+        if not new_string:
+            return []
+        from ..file_context import symbols_at
+        from ..graph.extractor import extract_file
+        abs_path = os.path.join(self.source_config["path"], rel)
+        try:
+            with open(abs_path, encoding="utf-8", errors="replace") as fh:
+                content = fh.read()
+        except OSError:
+            return []
+        return symbols_at(content, new_string, (extract_file(abs_path, content) or {}).get("nodes", []))
+
     def export_graph(self, mode: str, target: str, *, depth: int = 2) -> dict:
         """Render a self-contained graph view (see graph/render.py).
 
