@@ -39,6 +39,19 @@ hook names the decisions of the file being read or edited, and `lynx brief`
 lists those in force. The tool is in the standard profile, for 650 more
 characters of `tools/list`.
 
+What a complete addition touches. Before adding another tool, panel,
+command or exporter, the new `recipe` tool and `lynx recipe` say what the
+additions of its siblings changed in this repository. The siblings are the
+names listed with it, the types that share its base, or the symbols of its
+kind and name shape near it; the commit that added each is the oldest that
+wrote its name, a commit that brought in more than two at once is left out,
+and the answer is the files at least half of those commits changed, the
+lines that list the siblings and the kinds of new file they added. On
+Lynx's own history, a new command learned from the four latest gives the
+17 files all four changed, from the argument parser to the playground page
+and four test files, in 1.6 seconds. The file context hook gives the same, for its folder and name
+pattern, at the first edit of a file git has never seen.
+
 ### Changed
 
 Each thread parses with a tree-sitter parser of its own. The indexer, the
