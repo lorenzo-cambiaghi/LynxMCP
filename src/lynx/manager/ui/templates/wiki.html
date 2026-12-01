@@ -1,0 +1,71 @@
+{% extends "base.html" %}
+{% block title %}Wiki · LynxManager{% endblock %}
+{% block content %}
+{% macro link(path) -%}
+<a class="font-mono text-orange-700 hover:underline" href="/wiki?source={{ selected_source|urlencode }}&path={{ path|urlencode }}">{{ path }}</a>
+{%- endmacro %}
+<section class="max-w-5xl">
+  <div class="flex items-center gap-3 mb-3">
+    <h1 class="text-xl font-semibold text-slate-800">Wiki</h1>
+    {% if graph_sources|length > 1 %}
+    <form method="get" action="/wiki">
+      <select name="source" onchange="this.form.submit()" class="px-2 py-1 border border-slate-300 rounded text-sm">
+        {% for s in graph_sources %}<option value="{{ s }}" {% if s == selected_source %}selected{% endif %}>{{ s }}</option>{% endfor %}
+      </select>
+    </form>
+    {% endif %}
+  </div>
+  {% if not graph_sources %}
+    <p class="text-sm text-slate-600">No source has the code graph. The wiki is built from it: turn the graph on for a codebase source.</p>
+  {% elif error %}
+    <p class="text-sm text-amber-700">{{ error }}</p>
+  {% elif page %}
+  <nav class="text-sm text-slate-500 mb-2">
+    <a class="hover:underline" href="/wiki?source={{ selected_source|urlencode }}">{{ selected_source }}</a>
+    {% for c in crumbs %} / <a class="hover:underline" href="/wiki?source={{ selected_source|urlencode }}&path={{ c.path|urlencode }}">{{ c.name }}</a>{% endfor %}
+  </nav>
+  <div class="bg-white border border-slate-200 rounded p-5 space-y-4 text-sm text-slate-700" id="wiki-page" data-kind="{{ page.kind }}">
+    <h2 class="text-lg font-semibold text-slate-800 font-mono">{{ page.path or selected_source }}</h2>
+    {% if page.purpose %}<p>{{ page.purpose }}</p>{% endif %}
+    <p class="text-slate-500">
+      {% if page.kind == "folder" %}{{ page.files }} files, {% endif %}{{ "{:,}".format(page.lines or 0) }} lines
+      {% if page.rank %}; hotspot {{ page.rank }} of {{ page.ranked }} by commits in 180 days{% endif %}
+      {% if page.history and page.history.commits %}; {{ page.history.commits }} commits by
+        {% for o in page.history.owners[:3] %}{{ o.author }} ({{ o.commits }}){% if not loop.last %}, {% endif %}{% endfor %}{% endif %}
+    </p>
+    {% if page.children %}
+    <div><h3 class="font-semibold text-slate-800 mb-1">Contents</h3>
+      <ul class="space-y-0.5">{% for c in page.children %}
+        <li>{{ link(c.path) }} <span class="text-slate-500">{% if c.kind == "folder" %}{{ c.files }} files, {% endif %}{{ "{:,}".format(c.lines) }} lines</span></li>
+      {% endfor %}</ul></div>
+    {% endif %}
+    {% if page.symbols %}
+    <div><h3 class="font-semibold text-slate-800 mb-1">Public symbols ({{ page.symbols_total }})</h3>
+      <ul class="space-y-1">{% for s in page.symbols %}
+        <li><code class="text-slate-800">{{ s.signature }}</code> <span class="text-slate-400">line {{ s.line }}</span>{% if s.doc %}<div class="text-slate-500 pl-4">{{ s.doc }}</div>{% endif %}</li>
+      {% endfor %}</ul></div>
+    {% endif %}
+    {% for key, head in [("uses", "Uses"), ("used_by", "Used by")] %}{% if page[key] %}
+    <div><h3 class="font-semibold text-slate-800 mb-1">{{ head }}</h3>
+      <ul class="space-y-0.5">{% for item in page[key] %}<li>{{ link(item[0]) }} <span class="text-slate-500">{{ item[1] }} references</span></li>{% endfor %}</ul></div>
+    {% endif %}{% endfor %}
+    {% if page.tests %}
+    <div><h3 class="font-semibold text-slate-800 mb-1">Tests that reach it</h3>
+      <ul class="space-y-0.5">{% for t in page.tests %}<li><code>{{ t.label }}</code> in {{ link(t.file) }}</li>{% endfor %}</ul></div>
+    {% endif %}
+    {% if page.history and page.history.hotspots %}
+    <div><h3 class="font-semibold text-slate-800 mb-1">Hotspots</h3>
+      <ul class="space-y-0.5">{% for x in page.history.hotspots[:5] %}<li>{{ link(x.path) }} <span class="text-slate-500">{{ x.commits }} commits in 180 days</span></li>{% endfor %}</ul></div>
+    {% endif %}
+    {% if page.decisions %}
+    <div><h3 class="font-semibold text-slate-800 mb-1">Decisions that govern it</h3>
+      <ul class="space-y-0.5">{% for d in page.decisions %}<li>{{ d }}</li>{% endfor %}</ul></div>
+    {% endif %}
+    {% if page.history and page.history.recent %}
+    <div><h3 class="font-semibold text-slate-800 mb-1">Latest commits</h3>
+      <ul class="space-y-0.5 font-mono text-xs">{% for c in page.history.recent %}<li>{{ c.commit }} {{ c.author }}: {{ c.subject }}{% if c.fix %} (a fix){% endif %}</li>{% endfor %}</ul></div>
+    {% endif %}
+  </div>
+  {% endif %}
+</section>
+{% endblock %}

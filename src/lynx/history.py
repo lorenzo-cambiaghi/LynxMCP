@@ -290,9 +290,12 @@ class GitHistory:
     def _show(self, repo_path: str) -> str:
         return repo_path[len(self._prefix):] if self._prefix and repo_path.startswith(self._prefix) else repo_path
 
-    def summary(self, target: str = "", days: int = 180, now: float | None = None) -> dict:
-        """What the history says about a file or a folder of the source."""
-        self.update()
+    def summary(self, target: str = "", days: int = 180, now: float | None = None, update: bool = True) -> dict:
+        """What the history says about a file or a folder of the source.
+        `update=False` reads the store as it is (a caller that updated it
+        once for many questions)."""
+        if update:
+            self.update()
         path, folder = self._target(target)
         where, args = self._where(path, folder)
         since = int((now or time.time()) - days * 86400)
@@ -336,6 +339,23 @@ class GitHistory:
             else:
                 out["co_changes"] = self._co_changes(db, path)
             return out
+        finally:
+            db.close()
+
+    def recent(self, target: str = "", limit: int = 5, update: bool = True) -> list:
+        """The newest commits that touched a file or a folder: hash, date,
+        author, subject and whether it is a fix."""
+        if update:
+            self.update()
+        path, folder = self._target(target)
+        where, args = self._where(path, folder)
+        db = self._connect()
+        try:
+            return [{"commit": h[:10], "date": t, "author": a, "subject": s, "fix": bool(f)}
+                    for h, t, a, s, f in db.execute(
+                        f"SELECT DISTINCT c.hash, c.ts, c.author, c.subject, c.fix FROM changes ch"
+                        f" JOIN commits c ON c.id = ch.commit_id WHERE {where} ORDER BY c.ts DESC LIMIT ?",
+                        args + (limit,))]
         finally:
             db.close()
 

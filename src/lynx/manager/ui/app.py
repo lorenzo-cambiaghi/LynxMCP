@@ -117,10 +117,11 @@ def create_app(config_path: Optional[Path] = None):
     app.mount("/static", StaticFiles(directory=str(static_dir)), name="static")
 
     # Register routes + pages
-    from . import architecture, pages, routes
+    from . import architecture, pages, routes, wiki
     pages.register(app)
     routes.register(app)
     architecture.register(app)
+    wiki.register(app)
 
     return app
 

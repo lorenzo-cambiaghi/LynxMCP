@@ -1202,6 +1202,48 @@ def _cmd_expand(args) -> int:
     return distill.expand(args.ref, lines=args.lines, grep=args.grep)
 
 
+def _cmd_wiki(args) -> int:
+    """`lynx wiki [PATH]`: a page of the wiki built from the code (a folder
+    or a file), or with --export every page as Markdown (lynx/wiki.py)."""
+    from . import wiki as wk
+    from .history import GitHistory, store_for
+    from .query_cli import _GitOnly, _is_codebase, resolve_backend
+
+    manager = _GitOnly(_load_config_or_exit(getattr(args, "config", None)))
+    source, err = resolve_backend(manager, getattr(args, "source", None), _is_codebase, "codebase source")
+    if err:
+        print(f"error: {err}", file=sys.stderr)
+        return 2
+    b = manager.backends[source]
+    cfg = b.source_config
+    G = manager._graph(source)
+    if G is None:
+        print(f"error: source {source!r} has no graph on disk: the wiki is built from it", file=sys.stderr)
+        return 2
+    history = GitHistory(cfg["path"], store_for(b.storage_dir)) \
+        if (cfg.get("git_integration") or {}).get("enabled") else None
+    try:
+        from .decisions import read_decisions
+        decisions = read_decisions(cfg["path"])
+    except Exception:  # no decisions is no reason for no wiki
+        decisions = []
+    w = wk.Wiki(G, cfg["path"], history, decisions)
+    if args.export:
+        n = wk.export(w, args.export)
+        print(f"wrote {n} pages of {source!r} to {args.export} (start at index.md)")
+        return 0
+    try:
+        page = w.page(args.path or "")
+    except KeyError:
+        print(f"error: no folder or code file {args.path!r} in {source!r}", file=sys.stderr)
+        return 2
+    if args.as_json:
+        _emit_json({"ok": True, "operation": "wiki", "source": source, **page})
+    else:
+        print(wk.render(page), end="")
+    return 0
+
+
 def _cmd_suspects(args) -> int:
     """`lynx suspects SYMPTOM`: the recent commits most likely to have
     brought a symptom (lynx/suspects.py); `--check` measures the ranking on
@@ -1544,6 +1586,7 @@ _DISPATCH = {
     "secrets": _cmd_secrets,
     "ci": _cmd_ci,
     "suspects": _cmd_suspects,
+    "wiki": _cmd_wiki,
     "expand": _cmd_expand,
 }
 

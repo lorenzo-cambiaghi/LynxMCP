@@ -438,6 +438,18 @@ def _build_parser() -> argparse.ArgumentParser:
     sp_distill.add_argument("--hook", action="store_true",
                             help="Claude Code's PreToolUse hook on Bash (reads the hook input on stdin).")
 
+    sp_wiki = sub.add_parser(
+        "wiki",
+        help="A wiki built from the code: the page of a folder or a file (what it is for, its public "
+             "symbols, what it uses and what uses it, owners, tests, decisions, latest commits), or "
+             "--export every page as Markdown.",
+    )
+    sp_wiki.add_argument("path", nargs="?", default="", help="A folder or a code file; omit for the whole source.")
+    sp_wiki.add_argument("--config", "-c", metavar="PATH")
+    sp_wiki.add_argument("--source", "-s", metavar="NAME", help="Codebase source with the graph.")
+    sp_wiki.add_argument("--export", metavar="DIR", help="Write every page as Markdown under DIR.")
+    sp_wiki.add_argument("--json", action="store_true", dest="as_json")
+
     sp_sus = sub.add_parser(
         "suspects",
         help="Which recent commit most likely brought a symptom (an error, a stack trace, a failing test): "

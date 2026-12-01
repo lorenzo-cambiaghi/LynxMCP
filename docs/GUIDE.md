@@ -1578,6 +1578,27 @@ Where it shows:
 The docs sources are the ones kept in the same storage folder as the
 codebase source; no setting ties them together.
 
+#### A wiki from the code
+
+The Wiki page of LynxManager, and `lynx wiki [PATH]` in a terminal, show a
+page for a folder or a code file of a source with the graph (no path: the
+source itself). Nothing is written by a model; each part comes from the code
+or its history:
+
+| Part | From |
+|---|---|
+| what it is for | a file's module docstring, or the comment block that opens it (`///` summaries, `/** */`, `#` or `//` lines); a folder's `README`, or its `__init__.py` docstring |
+| public symbols | the graph's types and functions of the file, without a leading underscore or a `private`, `protected` or `internal` declaration, with their signature and the first line of their doc |
+| uses, used by | the references the graph binds between files, with their counts |
+| tests that reach it | test functions that call into the file within four calls |
+| owners, hotspots, latest commits | the git history (when the source reads it) |
+| decisions | the decision files and `WHY:` / `DECISION:` comments that govern it |
+
+`lynx wiki --export DIR` writes every page as Markdown (`index.md` for the
+source and each folder, `path/file.ext.md` for a file), with links between
+the pages, ready for a docs site or a repository's wiki. Test files have no
+page of their own; they show on the pages of the code they reach.
+
 #### Command output, distilled
 
 `lynx distill -- <command>` runs the command and prints what an agent needs
