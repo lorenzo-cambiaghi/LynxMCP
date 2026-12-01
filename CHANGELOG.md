@@ -52,6 +52,26 @@ Lynx's own history, a new command learned from the four latest gives the
 and four test files, in 1.6 seconds. The file context hook gives the same, for its folder and name
 pattern, at the first edit of a file git has never seen.
 
+Unity and Godot projects read as their engines read them. A Unity scene,
+prefab or asset attaches a script by the GUID in its `.meta` file, and a
+Godot scene attaches a script by its `res://` path and connects signals to
+methods by name: none of it is code, so the graph saw none of it. Lynx now
+reads those files. `find_usages` lists the GameObjects and nodes that attach
+a class, `dead_code` no longer reports a component only a scene uses or a
+method only a signal calls, the engines' callbacks (`Update`,
+`OnTriggerEnter2D`, `_ready`, `_physics_process`) are never reported, and the
+file context hook says in which scenes and prefabs a script is attached,
+whose saved values a renamed field loses. Each `.asmdef` (and `.asmref`) now
+bounds the C# lookup as MSBuild project references do: an assembly sees
+itself and the assemblies it references directly, `Assembly-CSharp` sees
+those that reference themselves automatically, and no asmdef sees
+`Assembly-CSharp`. On a racing game of 2,487 scripts and 34 asmdefs that
+dropped 248 calls bound into an assembly the caller cannot see (the editor
+of a shader tool calling `ContainsKey` on a game's blackboard class) and
+bound 195 that two assemblies had made ambiguous. Two declarations of one
+qualified name in two projects or assemblies are now two types, in MSBuild
+solutions too: a call binds to the one its project sees.
+
 ### Changed
 
 Each thread parses with a tree-sitter parser of its own. The indexer, the
