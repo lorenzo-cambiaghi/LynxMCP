@@ -186,7 +186,7 @@
     var d = st.data;
     svg.innerHTML = "";
     var defs = el("defs");
-    [["n", "#94a3b8"], ["lit", "#334155"], ["back", "#ef4444"], ["ctx", "#cbd5e1"], ["sel", "#f97316"]].forEach(function (m) {
+    [["n", "#94a3b8"], ["lit", "#334155"], ["back", "#ef4444"], ["ctx", "#cbd5e1"], ["sel", "#f97316"], ["rule", "#9333ea"]].forEach(function (m) {
       var mk = el("marker", {id: "arr-" + m[0], viewBox: "0 0 10 10", refX: "9", refY: "5",
                              markerWidth: "7", markerHeight: "7", orient: "auto-start-reverse", markerUnits: "userSpaceOnUse"});
       mk.appendChild(el("path", {d: "M0,1 L10,5 L0,9 z", fill: m[1]}));
@@ -229,7 +229,7 @@
       var dpath = edgePath(e);
       // In the focus view a line running right to left goes against its sides: a cycle with the part in focus.
       var back = st.ego ? st.pos[e.a].x > st.pos[e.b].x : e.back;
-      var p = el("path", {d: dpath, class: "edge" + (back ? " back" : "") + (e.ctx ? " ctx" : "")});
+      var p = el("path", {d: dpath, class: "edge" + (back ? " back" : "") + (e.ctx ? " ctx" : "") + (e.rule ? " rule" : "")});
       var h = el("path", {d: dpath, class: "edge hit", "stroke-width": "10"});
       h.appendChild(el("title", {}, ""));
       h.addEventListener("click", function (ev) { ev.stopPropagation(); select({edge: [e.a, e.b]}); });
@@ -481,7 +481,7 @@
       var touches = focus && (e.a === focus || e.b === focus);
       var isSel = selEdge && e.a === selEdge[0] && e.b === selEdge[1];
       var together = st.lines === "together" && !st.ego;
-      var show = n > 0 && (st.ego || st.lines === "all" || (st.lines === "main" && e.skel) || (!together && x.back) || touches || isSel);
+      var show = n > 0 && (st.ego || st.lines === "all" || (st.lines === "main" && e.skel) || (!together && x.back) || !!e.rule || touches || isSel);
       x.p.style.display = show ? "" : "none";
       x.h.style.display = show ? "" : "none";
       if (x.lab) { x.lab.style.display = show ? "" : "none"; x.lab.textContent = fmt(n); }
@@ -490,10 +490,11 @@
       x.p.setAttribute("stroke-width", (1 + Math.min(5, Math.log2(n + 1)) * 0.75).toFixed(2));
       x.p.classList.toggle("lit", !!touches);
       x.p.classList.toggle("sel", !!isSel);
-      var kind = isSel ? "sel" : x.back ? "back" : touches ? "lit" : e.ctx ? "ctx" : "n";
+      var kind = isSel ? "sel" : e.rule ? "rule" : x.back ? "back" : touches ? "lit" : e.ctx ? "ctx" : "n";
       x.p.setAttribute("marker-end", "url(#arr-" + kind + ")");
       x.h.firstChild.textContent = st.byId[e.a].label + " → " + st.byId[e.b].label + ": " + breakdown(e.w) +
-        (x.back ? "\nAgainst the flow: part of a cycle" : "");
+        (x.back ? "\nAgainst the flow: part of a cycle" : "") +
+        (e.rule ? "\nBreaks the rule: " + e.rule.join(", ") : "");
     });
     svg.classList.toggle("focus", !!(focus || selEdge));
     document.querySelectorAll("#arch-tog .tog").forEach(function (p) {

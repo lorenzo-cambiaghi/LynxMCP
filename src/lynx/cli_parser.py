@@ -34,7 +34,7 @@ _PROFILE_SIZES = ", ".join(
 _GRAPH_OPERATIONS = (
     "callers", "callees", "subclasses", "superclasses", "imports",
     "neighbors", "shortest_path", "overview", "surprising_connections",
-    "status", "audit",
+    "status", "audit", "cycles", "flows", "rules", "matrix",
 )
 
 # Source types `lynx source add --type` accepts, mirroring the v2 config
@@ -455,7 +455,7 @@ def _build_parser() -> argparse.ArgumentParser:
     sp_ci.add_argument("--min-coverage", type=float, metavar="PERCENT",
                        help="The share of changed lines the tests must run (the coverage gate).")
     sp_ci.add_argument("--fail-on", default="secrets", metavar="GATES",
-                       help="Comma-separated gates that fail the job: secrets, findings, coverage "
+                       help="Comma-separated gates that fail the job: secrets, findings, coverage, rules "
                             "(default: secrets; '' for none).")
     sp_ci.add_argument("--sarif", metavar="FILE", help="Write SARIF 2.1.0 (GitHub code scanning).")
     sp_ci.add_argument("--codequality", metavar="FILE", help="Write a GitLab Code Quality report.")

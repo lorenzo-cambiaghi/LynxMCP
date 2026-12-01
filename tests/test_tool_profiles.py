@@ -264,7 +264,11 @@ def test_config_tools_block(tmp_path):
 # 2026-12-01, later: health takes `view` and `mark`, the queue of findings to
 # fix first (each with its first step and the tests to run) and a person's
 # verdict on one by its id; full only (21,948 measured).
-_WIRE_BUDGET = {"core": 6_650, "standard": 13_750, "full": 22_000}
+# 2026-12-01, later still: graph_query lists cycles, flows, rules and matrix,
+# the structure of a codebase (cycles between folders and files, call trees
+# from its entry points, the dependency rules a team writes, the folder
+# matrix) as operations of the tool it already has (13,799 / 22,059).
+_WIRE_BUDGET = {"core": 6_650, "standard": 13_850, "full": 22_100}
 _MAX_DESCRIPTION = 450
 
 

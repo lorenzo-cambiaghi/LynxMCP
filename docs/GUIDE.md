@@ -109,7 +109,12 @@ all under the single `graph_query(operation, ...)` tool:
 | `graph_query("shortest_path")(source, target)` | "How does A reach B in the call graph?" |
 | `graph_query("overview")()` | "What are the main abstractions?" (god nodes + community detection) |
 | `graph_query("surprising_connections")()` | Bridge edges between distant clusters (god-class antipatterns) |
+| `graph_query("cycles")(folder?)` | "Which folders and files depend on each other in a circle, and where do I cut?" |
+| `graph_query("flows")(function?)` | "Where does the program start, and what does this entry point call?" |
+| `graph_query("rules")()` | "Which references break the rules in `.lynx-rules.json`?" |
+| `graph_query("matrix")(folder?)` | "How many references go from each folder to each other?" |
 
+See [Structure: cycles, flows, rules, matrix](#structure-cycles-flows-rules-matrix).
 Plus `graph_query("status")()` for diagnostics. None of these are registered
 when the flag is off, so existing configs behave as before. See the [Graph
 layer](#graph-layer-opt-in) section for how cross-file resolution,
@@ -1483,6 +1488,39 @@ variables:
   LYNX_FAIL_ON: secrets,findings
 ```
 
+#### Structure: cycles, flows, rules, matrix
+
+Four operations of `graph_query` (and `lynx graph query OPERATION`) read the
+structure of a source off its graph. `symbol` is optional: a folder to look
+inside for `cycles` and `matrix`, a function for `flows`.
+
+| Operation | What it answers |
+|---|---|
+| `cycles` | The folders, then the files, that depend on each other in a circle, by every reference the graph binds with confidence (imports, calls, type uses, bases). For each, the direction with the fewest references: where a cut costs least, with the references that make it. |
+| `flows` | Without a symbol, the entry points: functions nothing in the source calls that something outside does (a `main`, a route handler under `@app.get`, `@router.post`, `[HttpGet]`, `@GetMapping`, a `_cmd_` or `cmd_` handler, a callback a game engine calls by name), each with how many functions it reaches in 5 calls. With a function, its tree of calls, every branch saying why it stops: calls outside the source, a call bound by name to several functions, a function that calls nothing the graph binds, one already shown, or the depth (`depth`, 1 to 10). |
+| `rules` | Every reference that breaks a rule of `.lynx-rules.json`, with its line. |
+| `matrix` | The references between folders, at the first depth that splits the source into more than one part; the files lying directly in a folder are one part, `folder/*`. |
+
+`.lynx-rules.json`, at the root of the source, holds the rules a team
+writes about which part may use which:
+
+```json
+{"rules": [
+  {"name": "core stays free of the editor", "from": "Assets/Core/**",
+   "not": ["Assets/Editor/**", "UnityEditor.*"]},
+  {"name": "the domain uses only itself", "from": "src/domain/**",
+   "only": ["src/domain/**", "System.*"]}
+]}
+```
+
+`from` matches the files a rule is about. `not` lists what they must not
+use; `only`, all they may use. A pattern with a slash is a path of the
+source; one without is a name of code outside it (a namespace, a package).
+Test files are no part of the rules. The Architecture page draws a link
+that breaks a rule dashed in purple and names the rule on hover, and
+`lynx ci --fail-on rules` fails a change that breaks one from the files it
+changes (without a base branch, any violation fails).
+
 #### Command output, distilled
 
 `lynx distill -- <command>` runs the command and prints what an agent needs
@@ -2027,8 +2065,8 @@ layers the tools in three profiles:
 | Profile | Tools | Size of `tools/list` |
 |---|---|---|
 | `core` | search, describe_symbol, module_summary, find_usages, impact, prompt_hook, read_guard, file_context | 6.6k characters, about 1,650 tokens |
-| `standard` (default) | core + find_definition, find_similar, graph_query, repo_overview, search_diff, history, change_risk, why, recipe | 13.7k characters, about 3,430 tokens |
-| `full` | all 27, adding deep_search, find_tests_for, export_graph, health, dead_code, doc_drift, feedback and the maintenance tools | 21.9k characters, about 5,490 tokens |
+| `standard` (default) | core + find_definition, find_similar, graph_query, repo_overview, search_diff, history, change_risk, why, recipe | 13.8k characters, about 3,450 tokens |
+| `full` | all 27, adding deep_search, find_tests_for, export_graph, health, dead_code, doc_drift, feedback and the maintenance tools | 22.1k characters, about 5,515 tokens |
 
 Measured with a codebase source, graph and git enabled. Before the
 profiles existed the list weighed 30.7k characters, about 7,700 tokens.

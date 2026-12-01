@@ -15,7 +15,7 @@ inputs:
     description: "Python for the job."
     default: "3.12"
   fail-on:
-    description: 'Comma-separated gates that fail the job, among secrets, findings and coverage ("" for none).'
+    description: 'Comma-separated gates that fail the job, among secrets, findings, coverage and rules ("" for none).'
     default: secrets
   coverage-report:
     description: "A coverage report the tests wrote earlier in the job (OpenCover, Cobertura, LCOV, JaCoCo, coverage.py JSON)."

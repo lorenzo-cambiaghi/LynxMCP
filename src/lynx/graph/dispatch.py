@@ -40,8 +40,11 @@ SYMBOL_OPS = frozenset({
 OPERATIONS = (
     "callers", "callees", "subclasses", "superclasses", "imports",
     "neighbors", "shortest_path", "overview", "surprising_connections",
-    "status", "audit",
+    "status", "audit", "cycles", "flows", "rules", "matrix",
 )
+# Read off the whole graph (graph/structure.py); `symbol` is optional: a
+# folder for cycles and matrix, a function for flows.
+STRUCTURE_OPS = frozenset({"cycles", "flows", "rules", "matrix"})
 
 
 class GraphQueryResult(NamedTuple):
@@ -303,6 +306,22 @@ def query_graph(
         lines.append(f"By relation: {st['by_relation']}")
         return GraphQueryResult(True, op, "\n".join(lines),
                                 _envelope(st, op, source))
+
+    if op in STRUCTURE_OPS:
+        # Cycles, flows, rules, matrix (graph/structure.py): read off the
+        # graph held still, with the source's root for its paths.
+        from .structure import run as run_structure
+        backend = manager.get(source) if hasattr(manager, "get") else manager.backends[source]
+        layer = getattr(backend, "graph", None)
+        if layer is None:
+            return _error(f"source {source!r} has no graph")
+        try:
+            with layer.reading(60.0) as G:
+                text, payload = run_structure(G, backend.source_config["path"], op, source, symbol=symbol,
+                                              depth=depth, limit=limit if limit != 50 else 10)
+        except ValueError as e:
+            return _error(str(e))
+        return GraphQueryResult(True, op, text, _envelope(payload, op, source))
 
     return _error(
         f"unknown operation {operation!r}. Valid operations: "

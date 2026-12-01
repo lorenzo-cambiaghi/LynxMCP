@@ -10,6 +10,7 @@ view of it then takes a fraction of one.
 """
 from __future__ import annotations
 
+import os
 import threading
 from typing import Optional
 
@@ -50,10 +51,17 @@ def _rollup(app, source: Optional[str]):
     # An imported coverage report counts the tests measured, not inferred.
     coverage = backend.coverage() if hasattr(backend, "coverage") else None
 
+    rules_file = os.path.join(backend.source_config["path"], ".lynx-rules.json")
+
     def key_of(G):
         # The layer's version, not the graph's size: counting the edges walks
-        # every node, and fails while the watcher changes the graph.
-        return (id(G), layer.version, (getattr(coverage, "data", None) or {}).get("imported_at"))
+        # every node, and fails while the watcher changes the graph. The rules
+        # file and the coverage report can change with the graph unchanged.
+        try:
+            rules_at = os.path.getmtime(rules_file)
+        except OSError:
+            rules_at = None
+        return (id(G), layer.version, (getattr(coverage, "data", None) or {}).get("imported_at"), rules_at)
 
     with _LOCK:
         # A roll-up already made serves the views without the graph, also
@@ -66,10 +74,26 @@ def _rollup(app, source: Optional[str]):
                 key = key_of(G)
                 reached = backend.tested(G)[0] if coverage else None
                 roll = Rollup(G, backend.source_config["path"], reached=reached)
+                roll.violations = _violations(G, backend.source_config["path"])
         except TimeoutError:
             raise HTTPException(status_code=503, detail=_BUSY)
         cache[source] = (key, roll)
     return source, layer, roll
+
+
+def _violations(G, root) -> dict:
+    """(file, file) -> names of the rules of .lynx-rules.json the references
+    between them break (graph/structure.py); a rules file that does not
+    parse shows nothing on the map, and says why on the rules operation."""
+    from ...graph.structure import violating_pairs
+    try:
+        return violating_pairs(G, root)
+    except (OSError, ValueError):
+        return {}
+
+
+def _under(path: str, part: str) -> bool:
+    return not part or path == part or path.startswith(part + "/")
 
 
 def _read(layer, fn):
@@ -108,6 +132,15 @@ def register(app) -> None:
         except KeyError:
             raise HTTPException(status_code=404, detail=f"no folder {path!r} in {source}")
         out["source"] = source
+        pairs = getattr(roll, "violations", None) or {}
+        if pairs:
+            for e in out["edges"]:
+                names = set()
+                for (fa, fb), rules in pairs.items():
+                    if _under(fa, e["a"]) and _under(fb, e["b"]):
+                        names |= rules
+                if names:
+                    e["rule"] = sorted(names)
         return out
 
     @app.get("/api/architecture/edge")

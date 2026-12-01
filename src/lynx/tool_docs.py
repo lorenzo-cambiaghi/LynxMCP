@@ -41,13 +41,13 @@ TOOL_DESCRIPTIONS = {
         "Slower than `search`; do not start here."
     ),
     "graph_query": (
-        "Raw access to the code knowledge graph (calls, inheritance, imports), "
-        "for what find_usages, impact and describe_symbol do not cover. "
+        "The code knowledge graph (calls, inheritance, imports), for what "
+        "find_usages, impact and describe_symbol do not cover. "
         "operation: callers | callees | subclasses | superclasses | "
         "imports | neighbors | shortest_path | overview | surprising_connections "
-        "| status | audit (symbol = a C# package folder: SOLID findings, each "
-        "with its refactor fence). `symbol` is matched as a case-insensitive "
-        "substring; results carry file:line."
+        "| status | audit (symbol = a C# package: SOLID findings with refactor "
+        "fences) | cycles | flows | rules | matrix. `symbol` is matched as a "
+        "case-insensitive substring; results carry file:line."
     ),
     "find_definition": (
         "Jump to where a symbol is defined, when you already know its name; the "
@@ -211,7 +211,8 @@ PARAM_DESCRIPTIONS = {
     "feedback.stuck": "Where exactly you got stuck.",
 
     "graph_query.operation": "One of the operations listed in the tool description.",
-    "graph_query.symbol": "Symbol the operation acts on (not needed by overview / status).",
+    "graph_query.symbol": "Symbol the operation acts on (none for overview / status / rules; a folder for "
+                          "cycles / matrix; a function for flows: its call tree).",
     "graph_query.target": "Destination symbol for shortest_path.",
     "graph_query.relation_filter": "neighbors: calls | inherits | imports | imports_from | contains.",
     "graph_query.depth": "neighbors: hops (1-6). subclasses/superclasses: levels (1-10).",

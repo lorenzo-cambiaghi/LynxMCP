@@ -27,11 +27,12 @@ import contextlib
 import hashlib
 import json
 import os
+import re
 import tempfile
 from pathlib import Path
 from typing import Optional
 
-GATES = ("secrets", "findings", "coverage")
+GATES = ("secrets", "findings", "coverage", "rules")
 _FILE_WIDE = ("large_file",)
 _NEVER_NEW = ("file_cycle",)
 
@@ -139,6 +140,7 @@ def run(root: str, *, base: Optional[str] = None, storage: Optional[str] = None,
         out["coverage_import"] = import_report([coverage_report], root, rels, store_for(where))
         cov = Coverage(store_for(where), root)
     out["new"], out["touched"] = [], []
+    live: dict = {}
     if base:
         import subprocess
         diff = read_diff(root, base)
@@ -169,7 +171,15 @@ def run(root: str, *, base: Optional[str] = None, storage: Optional[str] = None,
     if drift:
         from .doc_drift import doc_drift_of
         out["doc_drift"] = doc_drift_of(cfg, limit=500)
-    gates = {}
+    from .graph.structure import check_rules, load_rules
+    rules = load_rules(root)
+    out["rules"] = check_rules(G, root, rules, limit=10 ** 6) if rules else {"rules": 0, "violations": [], "total": 0}
+    # With a base, the gate is the change's: the rules broken from the files
+    # it changed. Without one, every violation counts.
+    changed_files = set(live) if base else None
+    broken = [v for v in out["rules"]["violations"] if changed_files is None or v["file"] in changed_files]
+    gates = {"rules": {"failed": bool(broken), "broken": len(broken), "total": out["rules"]["total"],
+                       "checked": bool(rules)}}
     gates["secrets"] = {"failed": out["secrets"]["new"] > 0, "new": out["secrets"]["new"],
                         "known": sum(1 for s in out["secrets"]["secrets"] if s.get("known"))}
     serious = [f for f in out["new"] if f["severity"] in ("high", "medium")]
@@ -226,6 +236,13 @@ def sarif(r: dict) -> dict:
         run["results"].append({"ruleId": rid, "level": "note", "message": {"text": f"`{d['ref']}`: {d['why']}"},
                                "locations": [{"physicalLocation": {"artifactLocation": {"uri": d["doc"]},
                                                                    "region": {"startLine": max(1, d["line"])}}}]})
+    for v in (r.get("rules") or {}).get("violations") or ():
+        rid = "rules/" + re.sub(r"[^A-Za-z0-9_.-]+", "-", v["rule"]).strip("-").lower()
+        rule(rid, f"breaks the rule: {v['rule']}", "error")
+        run["results"].append({"ruleId": rid, "level": "error",
+                               "message": {"text": f"{v['from']} -> {v['to']} breaks the rule {v['rule']!r}"},
+                               "locations": [{"physicalLocation": {"artifactLocation": {"uri": v["file"]},
+                                                                   "region": {"startLine": max(1, v["line"] or 1)}}}]})
     run["tool"]["driver"]["name"] = "lynx"
     run["tool"]["driver"]["rules"] = sorted(rules.values(), key=lambda x: x["id"])
     return doc
@@ -252,6 +269,9 @@ def codequality(r: dict) -> list:
         out.append(_cq("dead-code", f"{s['label']}: {s['evidence']}", "info", s["file"], s["line"], s["label"]))
     for d in (r.get("doc_drift") or {}).get("findings") or ():
         out.append(_cq("doc-drift", f"`{d['ref']}`: {d['why']}", "info", d["doc"], d["line"], d["ref"]))
+    for v in (r.get("rules") or {}).get("violations") or ():
+        out.append(_cq("rules", f"{v['from']} -> {v['to']} breaks the rule {v['rule']!r}", "major", v["file"],
+                       v["line"] or 1, f"{v['rule']}|{v['from']}|{v['to']}"))
     return out
 
 
@@ -282,6 +302,10 @@ def summary(r: dict) -> str:
         lines.append(f"| Changed lines the tests run | {g['coverage']['percent']}%"
                      + (f" (minimum {g['coverage']['min']}%)" if g["coverage"]["min"] is not None else "")
                      + f" | {mark('coverage')} |")
+    if g["rules"]["checked"]:
+        lines.append(f"| Dependency rules | {g['rules']['broken']} references "
+                     + ("from the changed files " if r.get("base") else "")
+                     + f"break them ({g['rules']['total']} in the whole source) | {mark('rules')} |")
     ch = r.get("change") or {}
     if ch.get("files"):
         lines.append(f"| Change | {len(ch['files'])} files, {ch.get('dependents_total', 0)} references from code "

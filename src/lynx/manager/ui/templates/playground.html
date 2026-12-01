@@ -333,6 +333,10 @@
           <option value="surprising_connections">surprising_connections: bridge edges</option>
           <option value="status">status: node/edge counts, freshness</option>
           <option value="audit">audit: where a C# package breaks SOLID</option>
+          <option value="cycles">cycles: folders and files in a circle, where to cut</option>
+          <option value="flows">flows: entry points, or the call tree of a function</option>
+          <option value="rules">rules: references that break .lynx-rules.json</option>
+          <option value="matrix">matrix: references between folders</option>
         </select>
       </div>
       <div class="flex-1 min-w-[12rem]" data-graph-field="symbol">
@@ -665,6 +669,11 @@
     surprising_connections: {top_n: 1},
     status:                 {},
     audit:                  {symbol: 1, limit: 1},
+    // 2: shown, not required (a folder, or empty for the whole source)
+    cycles:                 {symbol: 2, limit: 1},
+    flows:                  {symbol: 2, depth: 1},
+    rules:                  {},
+    matrix:                 {symbol: 2},
   };
   const opSel = document.getElementById('pg-graph-op');
   if (opSel) {
@@ -680,7 +689,7 @@
         el.querySelectorAll('input').forEach(i => { i.required = false; });
       });
       const sym = document.querySelector('[data-graph-field="symbol"] input');
-      if (sym) sym.required = !!wanted.symbol;
+      if (sym) sym.required = wanted.symbol === 1;
       const tgt = document.querySelector('[data-graph-field="target"] input');
       if (tgt) tgt.required = !!wanted.target;
     }
