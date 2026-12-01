@@ -78,3 +78,7 @@ benchmarks/_*.log
 /FIX_LYNX_*.md
 /TOKEN_AND_RETRIEVAL_OPTIMIZATION_PLAN.md
 /CORAL_V1_OPENAPI_SPEC.md
+
+# Project: task lists and review briefs, one file per batch of work. They
+# name other products and local paths; the outcome is in the code.
+/tasks/
