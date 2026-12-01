@@ -231,6 +231,18 @@ pages of Unity's scripting reference, a Unity project of 2,583 C# files had
 15 calls to `FindObjectOfType` and `FindObjectsOfType`, which those pages
 call obsolete; the scan took 4 seconds.
 
+A wiki built from the code. LynxManager has a Wiki page, and `lynx wiki
+[PATH]` prints the same page: one for each folder and each code file of a
+source with the graph, made from the code with no model. A file's page says
+what it is for (its module docstring or the comment that opens it), lists
+its public symbols with their signatures and the first line of their docs,
+the files it uses and the files that use it, who wrote it, its rank among
+the hotspots, the tests that reach it, the decisions that govern it and its
+latest commits. A folder's page takes its purpose from its README or its
+package docstring and lists its folders and files with their size, the code
+it uses and that uses it, its owners, its hotspots and its latest commits.
+`lynx wiki --export DIR` writes every page as Markdown, linked to each other.
+
 ### Changed
 
 Each thread parses with a tree-sitter parser of its own. The indexer, the
