@@ -144,6 +144,25 @@ it returns. Each plan lists its steps, the callers to update and the tests
 to run, and says what its reading cannot see. A plan carries the id of its
 finding, so a mark on one holds for the other.
 
+Secrets. `lynx secrets [PATH]` looks for keys with a shape of their own
+(AWS, GitHub, GitLab, Slack, Google, Stripe, Anthropic, OpenAI, npm, Azure
+storage), private keys, credentials written into a URL and a password or
+key assigned a literal that is long and varied enough and no placeholder.
+It reads what git tracks or would add, so a `.env` git ignores stays out,
+and with `--history` every line every commit added on every branch, saying
+which secrets are gone from the tree but were pushed all the same. A value
+is never printed, only its first four characters and its length. A line
+marked `nosec`, `gitleaks:allow` or `lynx:allow` is skipped and counted,
+and `--update-baseline` writes the fingerprints of the secrets found into
+`.lynx-secrets-baseline.json`, after which they are listed apart and no
+longer fail. It also gives risky patterns as hints, by language: eval and
+exec, pickle and unsafe YAML, a shell command line, SQL built from strings,
+TLS checks turned off, HTML written from strings, MD5 and SHA-1,
+BinaryFormatter. The answer comes as text, JSON or SARIF, and the exit code
+is 1 when a secret outside the baseline is found. `change_risk` names a
+secret in the lines a change adds. On this repository the tree and 384
+commits took 4 seconds; on a library of 8,673 files the tree took 12.
+
 ### Changed
 
 Each thread parses with a tree-sitter parser of its own. The indexer, the
