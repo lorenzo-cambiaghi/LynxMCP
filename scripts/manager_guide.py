@@ -455,6 +455,9 @@ class Run:
             (str(self.project.parent), NEUTRAL_PROJECTS),
             (str(self.config.parent), NEUTRAL_LYNX),
             (str(self.root / "home"), NEUTRAL_HOME),
+            # the sandbox's AppData folders, where the editors' configs are
+            (str(self.root / "appdata"), NEUTRAL_HOME + r"\AppData\Roaming"),
+            (str(self.root / "localappdata"), NEUTRAL_HOME + r"\AppData\Local"),
             (sys.executable, NEUTRAL_PYTHON),
             (str(REPO / "src"), NEUTRAL_INSTALL),
             (str(REPO), NEUTRAL_REPO),
@@ -491,9 +494,13 @@ def _free_port():
 # On the page: neutral paths, callouts, the privacy check
 # --------------------------------------------------------------------------
 
-SCRUB_JS = """
+# A page may show a path in another case than the one it was given (a
+# lower-cased drive and folder): the swap ignores case, as the leak check does.
+SCRUB_JS = r"""
 (pairs) => {
-  const swap = (s) => { for (const [a, b] of pairs) s = s.split(a).join(b); return s; };
+  const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const rx = pairs.map(([a, b]) => [new RegExp(esc(a), 'gi'), b]);
+  const swap = (s) => { for (const [a, b] of rx) s = s.replace(a, () => b); return s; };
   const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
   for (let n = walk.nextNode(); n; n = walk.nextNode()) n.nodeValue = swap(n.nodeValue);
   for (const el of document.querySelectorAll('*')) {
