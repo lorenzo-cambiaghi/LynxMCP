@@ -1202,6 +1202,66 @@ def _cmd_expand(args) -> int:
     return distill.expand(args.ref, lines=args.lines, grep=args.grep)
 
 
+def _cmd_secrets(args) -> int:
+    """`lynx secrets [PATH]`: secrets and risky patterns in a tree, and with
+    --history in every line a commit added (lynx/secret_scan.py). Exit 1
+    when a secret outside the baseline is found (or a risky pattern, with
+    --fail-on-risky), 2 on an error."""
+    from . import secret_scan as ss
+
+    ignored: list = []
+    root = args.path
+    if not root:
+        try:
+            from .query_cli import _GitOnly, _is_codebase, resolve_backend
+            manager = _GitOnly(_load_config_or_exit(getattr(args, "config", None)))
+            source, err = resolve_backend(manager, getattr(args, "source", None), _is_codebase, "codebase source")
+            if err:
+                raise ValueError(err)
+            cfg = manager.backends[source].source_config
+            root, ignored = cfg["path"], list(cfg.get("ignored_path_fragments") or ())
+        except (SystemExit, Exception):
+            if getattr(args, "config", None) or getattr(args, "source", None):
+                raise
+            root = os.getcwd()  # no config: the folder it runs in
+    if not os.path.isdir(root):
+        print(f"error: not a folder: {root}", file=sys.stderr)
+        return 2
+    baseline = ss.load_baseline(root, args.baseline)
+    tree = ss.scan_tree(root, ignored=ignored, risky=not args.no_risky, baseline=baseline)
+    history = None
+    if args.history:
+        try:
+            history = ss.scan_history(root, baseline=baseline, tree_prints={s["fingerprint"] for s in tree["secrets"]},
+                                      since=args.since)
+        except OSError as e:
+            print(f"error: git: {e}", file=sys.stderr)
+            return 2
+    written = None
+    if args.update_baseline:
+        written = ss.write_baseline(root, tree["secrets"] + ((history or {}).get("secrets") or []), args.baseline)
+        baseline = ss.load_baseline(root, args.baseline)
+        for s in tree["secrets"] + ((history or {}).get("secrets") or []):
+            s["known"] = s["fingerprint"] in baseline
+        tree["new"] = 0
+    if args.format == "sarif":
+        text = json.dumps(ss.sarif(tree, history), indent=2)
+    elif args.format == "json":
+        text = json.dumps({"ok": True, "operation": "secrets", "root": root, "tree": tree, "history": history,
+                           "baseline_written": written}, indent=2)
+    else:
+        text = ss.render(root, tree, history, written)
+    if args.output:
+        Path(args.output).write_text(text + "\n", encoding="utf-8")
+    else:
+        print(text)
+    new = tree["new"] + sum(1 for s in (history or {}).get("secrets") or () if not s.get("known")
+                            and not s.get("in_tree"))
+    if args.update_baseline:
+        new = 0
+    return 1 if new or (args.fail_on_risky and tree["risky"]) else 0
+
+
 def _cmd_coverage(args) -> int:
     """`lynx coverage [status | import [REPORT] | check]`: measured coverage
     from a report the tests wrote (lynx/coverage.py). No index is loaded."""
@@ -1418,6 +1478,7 @@ _DISPATCH = {
     "brief": _cmd_brief,
     "distill": _cmd_distill,
     "coverage": _cmd_coverage,
+    "secrets": _cmd_secrets,
     "expand": _cmd_expand,
 }
 

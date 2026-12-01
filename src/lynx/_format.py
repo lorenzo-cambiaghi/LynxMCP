@@ -556,6 +556,11 @@ def _format_change_risk(source: str, d: dict) -> str:
         for m in missing:
             lines.append(f"    {m['file']} -> {m['partner']}  ({m['together']} commits together, "
                          f"{round(m['share'] * 100)}% of its commits)")
+    secrets = d.get("secrets") or []
+    if secrets:
+        lines.append(f"  Secrets in the changed lines ({len(secrets)}; values masked; move them to the environment "
+                     "or a secret store before committing): "
+                     + "; ".join(f"{s['name']} at {s['path']}:{s['line']} ({s['masked']})" for s in secrets[:6]))
     cov = d.get("coverage")
     if cov:
         if cov.get("coverable"):

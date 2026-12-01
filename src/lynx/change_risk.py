@@ -185,6 +185,10 @@ def assess(source_path: str, G=None, history=None, base: str | None = None, *,
         from .coverage import code_ranges
         out["coverage"] = {**coverage.changed_lines(code_ranges(files)),
                            "report": os.path.basename(coverage.data.get("report") or "")}
+    # A secret in the lines the change adds, before it is committed: masked.
+    from .secret_scan import scan_ranges
+    out["secrets"] = scan_ranges(src, {p: f["ranges"] for p, f in files.items()
+                                       if f.get("ranges") and f["status"] != "D" and not f.get("binary")})
     abs_of = {p: os.path.join(src, p) for p in changed}
     changed_abs = {os.path.normcase(os.path.normpath(a)) for a in abs_of.values()}
 

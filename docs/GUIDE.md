@@ -1378,6 +1378,48 @@ not seen as set. A plan has the id of the finding it comes from, so
 `mark` on that id holds for both; a move or a removal has an id of its own,
 which `mark` takes too.
 
+#### Secrets and risky patterns
+
+`lynx secrets [PATH]` scans a folder (without a path, the configured
+codebase source, or the current folder when there is no configuration):
+
+| Option | What it does |
+|---|---|
+| `--history` | also every line every commit added, on every branch (`--since DATE` to start later) |
+| `--format text\|json\|sarif`, `-o FILE` | the answer as text, JSON or SARIF 2.1.0, on screen or in a file |
+| `--baseline FILE`, `--update-baseline` | the known secrets (default `.lynx-secrets-baseline.json` in the folder); `--update-baseline` writes every secret found into it |
+| `--no-risky`, `--fail-on-risky` | leave the risky patterns out, or let them fail the check too |
+
+It reads the files git tracks or would add, so a file git ignores (a
+`.env`) is left out: that is where a secret belongs. Out of a git
+repository it reads every text file outside the usual build and package
+folders. A secret is a key with a shape of its own (AWS, GitHub, GitLab,
+Slack, Google, Stripe, Anthropic, OpenAI, npm, Azure storage), a private
+key, credentials written into a URL, or a password, token or key assigned
+a literal that is long and varied enough and no placeholder (`changeme`,
+`${VAR}`, a name like `settings.SECRET`). Its value is never printed: the
+first four characters and the length.
+
+A line that says `nosec`, `gitleaks:allow`, `lynx:allow` or `pragma:
+allowlist secret` is skipped and counted. The baseline holds fingerprints
+of a rule and a value, not of a place, so moving a file keeps a known
+secret known. With `--history`, a secret no longer in the tree is listed
+on its own: it was pushed, and the fix is to rotate it.
+
+The exit code is 0 when no secret outside the baseline is found, 1 when
+one is (or a risky pattern, with `--fail-on-risky`), 2 on an error, so a CI
+job can run `lynx secrets . --format sarif -o secrets.sarif` and upload the
+file to the code scanning page.
+
+Risky patterns are hints, by the language of the file: `eval` and `exec`,
+`pickle` and `yaml.load` without a safe loader, `BinaryFormatter`, a
+command run through the shell, SQL built from strings, TLS checks turned
+off, HTML written from strings, MD5 and SHA-1. A line that is a comment, or
+a match inside a string, is not one.
+
+`change_risk` scans the lines a change adds and names a secret among them,
+masked, before the commit.
+
 #### Command output, distilled
 
 `lynx distill -- <command>` runs the command and prints what an agent needs

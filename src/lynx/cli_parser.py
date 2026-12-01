@@ -438,6 +438,27 @@ def _build_parser() -> argparse.ArgumentParser:
     sp_distill.add_argument("--hook", action="store_true",
                             help="Claude Code's PreToolUse hook on Bash (reads the hook input on stdin).")
 
+    sp_sec = sub.add_parser(
+        "secrets",
+        help="Secrets (cloud and service keys, private keys, passwords in code or URLs) and risky patterns "
+             "in the tree, and with --history in every line a commit added. Values are masked. Exit 1 on a "
+             "secret outside the baseline.",
+    )
+    sp_sec.add_argument("path", nargs="?", default=None,
+                        help="Folder to scan; omitted, the configured codebase source, or the current folder.")
+    sp_sec.add_argument("--config", "-c", metavar="PATH")
+    sp_sec.add_argument("--source", "-s", metavar="NAME", help="Codebase source.")
+    sp_sec.add_argument("--history", action="store_true", help="Also every line every commit added, on every branch.")
+    sp_sec.add_argument("--since", metavar="DATE", help="With --history: only commits since DATE (git's --since).")
+    sp_sec.add_argument("--format", choices=["text", "json", "sarif"], default="text")
+    sp_sec.add_argument("--output", "-o", metavar="FILE", help="Write the answer to FILE (a SARIF file for CI).")
+    sp_sec.add_argument("--baseline", metavar="FILE",
+                        help="Baseline of known secrets (default: .lynx-secrets-baseline.json in the folder).")
+    sp_sec.add_argument("--update-baseline", action="store_true",
+                        help="Write every secret found into the baseline: they stop failing the check.")
+    sp_sec.add_argument("--no-risky", action="store_true", help="Leave out the risky patterns.")
+    sp_sec.add_argument("--fail-on-risky", action="store_true", help="Exit 1 on a risky pattern too.")
+
     sp_cov = sub.add_parser(
         "coverage",
         help="Measured test coverage from a report (OpenCover, Cobertura, LCOV, JaCoCo, coverage.py "
