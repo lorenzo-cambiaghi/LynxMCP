@@ -24,6 +24,21 @@ hears which session, how long ago and which functions. `lynx connect claude`
 installs the hook next to the prompt hook, and `--no-hook` leaves both out.
 The tool is in every profile, for 530 more characters of `tools/list`.
 
+Why the code is shaped this way. The new `why` tool and `lynx why` read the
+decisions a repository records and tie each to the code it governs:
+decision files (`NNNN-title.md` in `docs/decisions`, `docs/adr`, `doc/adr`
+and the like, with a status, a date, a scope and a `## Decision` section)
+and `WHY:` / `DECISION:` comments in any language. Asked about a file,
+folder or symbol, it gives the decisions that govern it; asked nothing, it
+gives what is in force, what needs review (its code changed in ten commits
+or more since its date) and what is stale (a path it governs is gone). A
+decision is in force once it is accepted and committed, so a choice is
+reviewed with the change it explains. `lynx why --add` writes one as a
+file, `lynx why --check` fails a CI job on a stale one, the file context
+hook names the decisions of the file being read or edited, and `lynx brief`
+lists those in force. The tool is in the standard profile, for 650 more
+characters of `tools/list`.
+
 ### Changed
 
 Each thread parses with a tree-sitter parser of its own. The indexer, the
