@@ -126,6 +126,24 @@ commits, against all files and against as many of its largest files, and
 the answer says when a rule does no better than size. The LynxManager
 playground has the views and a field to mark a finding.
 
+Refactoring plans. `health(view="plans")` (and `lynx health --view
+plans`) turns the findings that call for a change of structure into plans
+worked out from the graph and the syntax tree, most needed first. Extract
+class: the methods of a large class grouped by the fields they share, a
+constructor that uses them all set apart, or by the words of their names
+when the fields tie them together. Split file: the top-level symbols of a
+large file grouped by the references between them, each group with the
+file it would go to and the files that use it; the entry point stays.
+Break a circle: the references that make the weakest link between files
+that import each other. Move method: a method that calls another class
+three times or more, and more than twice as often as its own. Remove dead
+code: the private symbols nothing reaches, file by file. Extract method:
+the longest block of a long function, with the names it reads from before
+it as its parameters and the names it sets that are read after it as what
+it returns. Each plan lists its steps, the callers to update and the tests
+to run, and says what its reading cannot see. A plan carries the id of its
+finding, so a mark on one holds for the other.
+
 ### Changed
 
 Each thread parses with a tree-sitter parser of its own. The indexer, the
