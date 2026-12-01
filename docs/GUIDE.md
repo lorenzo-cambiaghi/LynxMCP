@@ -1286,6 +1286,32 @@ them: until they are ready it leaves those two lines out. A graph that is
 being rebuilt leaves out what comes from the graph, and any failure adds
 nothing.
 
+#### Command output, distilled
+
+`lynx distill -- <command>` runs the command and prints what an agent needs
+of its output, by kind: for pytest the failures (the failing line, the `E`
+lines, where it failed) and the summary; for `dotnet build` / `test` and
+msbuild the errors once each and the warnings counted by code; for npm,
+pnpm and yarn the errors and the totals; for cargo the error blocks and the
+test results; for `go test` the failures; for `git log` one line per
+commit; for `git diff` and `git show` a stat and the start of each file;
+for `git status` the files without the hints. Anything else gets repeated
+lines folded, progress bars dropped and, past 120 lines, its head, its
+error lines and its tail. The exit code is the command's. The whole output
+is kept for seven days (in `%LOCALAPPDATA%\lynx\distill`, or
+`~/.cache/lynx/distill`, or `LYNX_DISTILL_DIR`), and `lynx expand <ref>`
+prints it, with `--lines 120-180` or `--grep PATTERN` for a part. An output
+that distilling would shorten by less than a fifth is printed as it is.
+`lynx distill --saved` counts what it left out, per kind of command.
+
+`lynx brief` writes a line telling the agent to run tests, builds and git
+history this way. `lynx connect claude --distill` goes further: a
+PreToolUse hook on Bash rewrites each simple command of those kinds (no
+pipe, `&&`, redirection or `$`) to run through `lynx distill`. Claude Code
+checks permissions on the rewritten command, so allow `Bash(lynx distill:*)`,
+and auto mode refuses a command a hook changed after it was reviewed: leave
+the hook out there and rely on the brief.
+
 #### The read guard
 
 An experiment, off unless you add it. Before a `Read` or a `Bash` command

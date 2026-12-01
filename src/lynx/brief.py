@@ -141,6 +141,8 @@ def build(source_path: str, G, *, history=None, now: float | None = None, limit:
     lines.append("Before editing a file, Lynx's `history` names what usually changes with it and `why` the "
                  "decisions that govern it; after, `change_risk` names who uses what you changed, what is "
                  "missing, and the tests to run.")
+    lines.append("Run tests, builds and `git log` / `git diff` as `lynx distill -- <command>`: the errors and "
+                 "the summary, with the exit code; `lynx expand <ref>` prints the rest.")
     lines.append(END)
     return "\n".join(lines) + "\n"
 

@@ -1161,6 +1161,7 @@ def _cmd_connect(args) -> int:
         profile=getattr(args, "profile", None),
         dry_run=getattr(args, "dry_run", False),
         hook=not getattr(args, "no_hook", False),
+        distill=getattr(args, "distill", False),
         url=url,
     )
     if as_json:
@@ -1178,6 +1179,27 @@ def _cmd_connect(args) -> int:
         if res.dry_run and res.preview_json:
             print(res.preview_json)
     return 0 if res.ok else 1
+
+
+def _cmd_distill(args) -> int:
+    """`lynx distill -- <command>`: run it, print the distilled output, keep
+    the rest (lynx/distill.py). Imports nothing else of Lynx."""
+    from . import distill
+    if args.hook:
+        print(distill.hook(sys.stdin.read()))
+        return 0
+    if args.saved:
+        print(distill.saved())
+        return 0
+    command = list(args.argv or [])
+    if command[:1] == ["--"]:
+        command = command[1:]
+    return distill.run(command)
+
+
+def _cmd_expand(args) -> int:
+    from . import distill
+    return distill.expand(args.ref, lines=args.lines, grep=args.grep)
 
 
 def _cmd_brief(args) -> int:
@@ -1322,6 +1344,8 @@ _DISPATCH = {
     "connect": _cmd_connect,
     "update": _cmd_update,
     "brief": _cmd_brief,
+    "distill": _cmd_distill,
+    "expand": _cmd_expand,
 }
 
 # The retrieval / navigation commands all route through one handler; their

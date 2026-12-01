@@ -427,7 +427,8 @@ def inspect_all_clients(
     ]
 
 
-def connect_client(client_key: str, *, hook: bool = True, **kw) -> ConnectResult:
+def connect_client(client_key: str, *, hook: bool = True, distill: bool = False,
+                   lynx_command_line: Optional[str] = None, **kw) -> ConnectResult:
     """Register Lynx in `client_key`'s MCP configuration (see `_connect_servers`)
     and, for Claude Code at user scope, add the Lynx hooks unless `hook` is
     False. Keyword arguments as `_connect_servers`."""
@@ -436,7 +437,8 @@ def connect_client(client_key: str, *, hook: bool = True, **kw) -> ConnectResult
         return res
     name = _lynx_names((_read_json_dict(res.config_path)[0] or {}).get("mcpServers"))         if res.config_path is not None and res.config_path.exists() else []
     added = install_hooks(name[0] if name else "lynx", home=kw.get("home"),
-                          dry_run=kw.get("dry_run", False))
+                          dry_run=kw.get("dry_run", False),
+                          distill_command=(lynx_command_line or lynx_command()) if distill else None)
     return _joined(res, added)
 
 
@@ -716,6 +718,12 @@ PROMPT_HOOK_TOOL = "prompt_hook"
 FILE_CONTEXT_TOOL = "file_context"
 _HOOK_TOOLS = frozenset({PROMPT_HOOK_TOOL, FILE_CONTEXT_TOOL})
 FILE_CONTEXT_MATCHER = "Read|Edit|Write|MultiEdit"
+# The optional third: a PreToolUse hook on Bash (type command) that runs
+# test, build and git commands through `lynx distill` (distill.py). Only
+# with `connect --distill`: the rewritten command needs a permission of its
+# own, and auto mode refuses a command a hook changed.
+DISTILL_HOOK_ARGS = "distill --hook"
+_HOOK_EVENTS = ("UserPromptSubmit", "PostToolUse", "PreToolUse")
 
 
 def claude_settings_path(home: Optional[Path] = None) -> Path:
@@ -733,17 +741,38 @@ def file_context_entry(server_name: str = "lynx") -> dict:
                       "session": "${session_id}", "new_string": "${tool_input.new_string}"}}
 
 
-def lynx_hook_groups(server_name: str = "lynx") -> dict:
+def distill_hook_entry(lynx_command: str) -> dict:
+    return {"type": "command", "command": f"{lynx_command} {DISTILL_HOOK_ARGS}"}
+
+
+def lynx_command() -> str:
+    """How a hook runs this Lynx: `lynx` where it is on PATH, else this
+    interpreter with `-m lynx`."""
+    import shutil
+    found = shutil.which("lynx")
+    if found:
+        return f'"{found}"' if " " in found else found
+    exe = sys.executable
+    return f'"{exe}" -m lynx' if " " in exe else f"{exe} -m lynx"
+
+
+def lynx_hook_groups(server_name: str = "lynx", distill_command: Optional[str] = None) -> dict:
     """Event -> the hook group Lynx adds for it."""
-    return {
+    groups = {
         "UserPromptSubmit": {"hooks": [prompt_hook_entry(server_name)]},
         "PostToolUse": {"matcher": FILE_CONTEXT_MATCHER, "hooks": [file_context_entry(server_name)]},
     }
+    if distill_command:
+        groups["PreToolUse"] = {"matcher": "Bash", "hooks": [distill_hook_entry(distill_command)]}
+    return groups
 
 
 def _is_lynx_hook(hook) -> bool:
-    return (isinstance(hook, dict) and hook.get("type") == "mcp_tool"
-            and hook.get("tool") in _HOOK_TOOLS)
+    if not isinstance(hook, dict):
+        return False
+    if hook.get("type") == "mcp_tool" and hook.get("tool") in _HOOK_TOOLS:
+        return True
+    return hook.get("type") == "command" and str(hook.get("command", "")).rstrip().endswith(DISTILL_HOOK_ARGS)
 
 
 def _without_lynx_hook(groups: list) -> list:
@@ -764,14 +793,14 @@ def _settings_hooks(data: dict, dest: Path) -> Tuple[Optional[dict], Optional[st
     hooks = data.get("hooks", {})
     if not isinstance(hooks, dict):
         return None, f"`hooks` in {dest} is not a JSON object; refusing to overwrite."
-    for event in lynx_hook_groups():
+    for event in _HOOK_EVENTS:
         if not isinstance(hooks.get(event, []), list):
             return None, f"`hooks.{event}` in {dest} is not a list; refusing to overwrite."
     return hooks, None
 
 
 def install_hooks(server_name: str = "lynx", *, home: Optional[Path] = None,
-                  dry_run: bool = False) -> ConnectResult:
+                  dry_run: bool = False, distill_command: Optional[str] = None) -> ConnectResult:
     """Add (or update) Lynx's hooks in ~/.claude/settings.json, keeping
     every other setting and hook; idempotent."""
     dest = claude_settings_path(home)
@@ -783,8 +812,15 @@ def install_hooks(server_name: str = "lynx", *, home: Optional[Path] = None,
     if err is not None:
         return ConnectResult(ok=False, client_key="claude", message=err, config_path=dest)
     new_hooks = dict(hooks)
-    for event, group in lynx_hook_groups(server_name).items():
-        new_hooks[event] = _without_lynx_hook(hooks.get(event, [])) + [group]
+    groups = lynx_hook_groups(server_name, distill_command)
+    for event in _HOOK_EVENTS:
+        kept = _without_lynx_hook(hooks.get(event, []))
+        if event in groups:
+            new_hooks[event] = kept + [groups[event]]
+        elif kept:
+            new_hooks[event] = kept
+        elif event in new_hooks:
+            del new_hooks[event]  # a distill hook a connect without --distill takes out
     if new_hooks == hooks:
         return ConnectResult(ok=True, client_key="claude", config_path=dest,
                              message=f"The Lynx hooks are already in {dest}.")
@@ -814,7 +850,7 @@ def remove_hooks(*, home: Optional[Path] = None) -> ConnectResult:
     if err is not None:
         return ConnectResult(ok=False, client_key="claude", message=err, config_path=dest)
     new_hooks = dict(hooks)
-    for event in lynx_hook_groups():
+    for event in _HOOK_EVENTS:
         if event not in hooks:
             continue
         kept = _without_lynx_hook(hooks[event])

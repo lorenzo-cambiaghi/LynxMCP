@@ -415,6 +415,27 @@ def _build_parser() -> argparse.ArgumentParser:
                           help="Write it into FILE (CLAUDE.md, AGENTS.md) between its markers, "
                                "keeping the rest of the file; without it, print it.")
 
+    sp_distill = sub.add_parser(
+        "distill",
+        help="Run a command and print what an agent needs of its output: errors first, the "
+             "summary; the whole output is kept for `lynx expand`. Reads pytest, dotnet, "
+             "msbuild, npm, cargo, go test and git log / diff / status.",
+    )
+    # dest "argv": "command" is the subcommand's own dest, and a positional
+    # of that name replaced it (2026-12-01: `lynx distill --saved` then ran
+    # the default command, `serve`).
+    sp_distill.add_argument("argv", nargs=argparse.REMAINDER, metavar="COMMAND",
+                            help="The command, after `--`: lynx distill -- pytest -q")
+    sp_distill.add_argument("--saved", action="store_true",
+                            help="How much output distill has left out, per kind of command.")
+    sp_distill.add_argument("--hook", action="store_true",
+                            help="Claude Code's PreToolUse hook on Bash (reads the hook input on stdin).")
+
+    sp_expand = sub.add_parser("expand", help="Print the whole output `lynx distill` kept under REF.")
+    sp_expand.add_argument("ref", help="The reference distill printed.")
+    sp_expand.add_argument("--lines", metavar="A-B", default="", help="Only these lines (numbered).")
+    sp_expand.add_argument("--grep", metavar="REGEX", default="", help="Only the lines that match.")
+
     sp_status = sub.add_parser("status", help="Show RAG status per source")
     sp_status.add_argument("--config", "-c", metavar="PATH")
     sp_status.add_argument(
@@ -875,6 +896,12 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Claude Code only: do not add the hooks (~/.claude/settings.json) that "
              "give every request the Lynx map of the code it is about, and each file "
              "read or edited its users, history, tests and other sessions' edits.",
+    )
+    sp_connect.add_argument(
+        "--distill", action="store_true",
+        help="Claude Code only: also add a PreToolUse hook that runs test, build and git "
+             "commands through `lynx distill` (errors and summary; the rest via `lynx expand`). "
+             "Allow `Bash(lynx distill:*)`; auto mode refuses a command a hook rewrote.",
     )
     sp_connect.add_argument(
         "--disconnect", action="store_true",

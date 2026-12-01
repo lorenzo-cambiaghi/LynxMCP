@@ -50,6 +50,7 @@ def test_parts_run_from_the_foundations_up_and_the_big_one_is_opened(tmp_path):
     assert inner.index("`util`") < inner.index("`core`") < inner.index("`app`"), inner
     assert "`util`: 1 files, 300 lines, used by 3 parts (a hub" in inner
     assert "Languages: Python (7 files)." in text
+    assert "`lynx distill -- <command>`" in text
 
 
 def test_the_decisions_in_force_go_in_the_brief(tmp_path):

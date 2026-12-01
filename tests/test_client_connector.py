@@ -363,6 +363,29 @@ def test_connect_claude_adds_the_file_context_hook_after_read_and_edits(tmp_path
     assert _settings(tmp_path) == {"hooks": {"PostToolUse": [mine]}}
 
 
+def test_the_distill_hook_comes_only_with_distill_and_goes_without_it(tmp_path):
+    guard = {"matcher": "Read", "hooks": [{"type": "mcp_tool", "server": "lynx", "tool": "read_guard",
+                                           "input": {"file_path": "${tool_input.file_path}"}}]}
+    (tmp_path / ".claude").mkdir()
+    (tmp_path / ".claude" / "settings.json").write_text(json.dumps({"hooks": {"PreToolUse": [guard]}}),
+                                                        encoding="utf-8")
+    _, which, run = _fake_claude_cli()
+    kw = dict(repo_path=tmp_path, home=tmp_path, python_exe="/py", which=which, runner=run)
+
+    assert connect_client("claude", distill=True, lynx_command_line="/bin/lynx", **kw).ok
+    groups = _settings(tmp_path)["hooks"]["PreToolUse"]
+    assert groups == [guard, {"matcher": "Bash", "hooks": [{"type": "command",
+                                                            "command": "/bin/lynx distill --hook"}]}], \
+        "a read guard the user added by hand stays"
+
+    assert connect_client("claude", **kw).ok
+    assert _settings(tmp_path)["hooks"]["PreToolUse"] == [guard], "a connect without --distill takes it out"
+
+    assert connect_client("claude", distill=True, lynx_command_line="/bin/lynx", **kw).ok
+    assert disconnect_client("claude", home=tmp_path, which=which, runner=run).ok
+    assert _settings(tmp_path)["hooks"] == {"PreToolUse": [guard]}
+
+
 def test_corrupt_claude_settings_are_not_overwritten(tmp_path):
     (tmp_path / ".claude").mkdir()
     bad = (tmp_path / ".claude" / "settings.json")
