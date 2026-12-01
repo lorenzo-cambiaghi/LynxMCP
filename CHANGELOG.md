@@ -86,6 +86,22 @@ a PreToolUse hook that rewrites such commands; Claude Code checks the
 permission of the rewritten command, and auto mode refuses it, so the hook
 is not added unless asked.
 
+Measured coverage. `lynx coverage import` reads a coverage report: OpenCover
+(what Unity's Code Coverage package and coverlet write), Cobertura, LCOV,
+JaCoCo XML or coverage.py's JSON, told apart by content, with its paths
+mapped to the source's even when it was written on another machine.
+Several reports merge into one: Unity writes a report for the EditMode
+tests and one for the PlayMode tests, and with no path the import takes
+every report in Unity's `CodeCoverage` folder. It is kept beside the index
+with each file's hash, a file written after a report is left out of that
+report, and a file changed since the import is left out until the next one.
+`health` and the Architecture page then take which functions the tests run
+from the report, and from the call graph only where the report has
+nothing, `change_risk` gives the share of changed lines the tests run, the
+file context hook gives a file's share and the functions none of whose
+lines ran, and `lynx coverage check --min N` fails a CI job under the
+minimum.
+
 ### Changed
 
 Each thread parses with a tree-sitter parser of its own. The indexer, the
