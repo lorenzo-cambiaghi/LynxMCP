@@ -1,5 +1,35 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+A hook on Claude Code's reads and edits. The first time in a session that
+Claude reads a file Lynx indexes, Claude Code's `PostToolUse` hook calls the
+new `file_context` tool, and the model gets a few lines on the file: the
+files that use it, the files that change with it in the same commits, its
+fix commits and the functions they went to, its rank among the hotspots when
+it is in the top 20, and the tests that call into it, or that none reaches
+it. The functions of a fix are found in the file as that commit left it, so
+code added above them since does not move them. The first edit brings the
+files that usually change with this one and that the session has not edited
+yet, and the fixes that went to the code just edited. It all comes from the
+graph and git, and a file already seen costs a lookup.
+
+Sessions hear about each other's edits. The hook logs each read and edit in
+the source's storage folder, which every Lynx process serving the source
+shares (the server of `serve --http`, or an owner and its followers). A
+session that reads or edits a file another session edited in the last hour
+hears which session, how long ago and which functions. `lynx connect claude`
+installs the hook next to the prompt hook, and `--no-hook` leaves both out.
+The tool is in every profile, for 530 more characters of `tools/list`.
+
+### Changed
+
+Each thread parses with a tree-sitter parser of its own. The indexer, the
+graph and now the hook parse at the same time, and a parser holds the state
+of the parse it is in.
+
 ## 1.14.0 - 2026-12-01
 
 ### Added
