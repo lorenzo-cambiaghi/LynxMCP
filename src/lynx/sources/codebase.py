@@ -1423,8 +1423,8 @@ class CodebaseBackend(SourceBackend):
             raise ValueError(f"source {self.name!r} has git_integration off: no history to read")
         h = self.__dict__.get("_history")
         if h is None:
-            from ..history import GitHistory, store_for
-            h = self.__dict__["_history"] = GitHistory(self.source_config["path"], store_for(self.storage_dir))
+            from ..history import history_for
+            h = self.__dict__["_history"] = history_for(self.source_config, self.storage_dir)
         return h
 
     def history(self, target: str = "", days: int = 180) -> dict:

@@ -109,7 +109,7 @@ def base_keys(root: str, point: str, files: dict, view: dict) -> set:
 
 def run(root: str, *, base: Optional[str] = None, storage: Optional[str] = None, days: int = 180,
         coverage_report: Optional[str] = None, min_coverage: Optional[float] = None,
-        fail_on: tuple = ("secrets",), dead: bool = True, drift: bool = True) -> dict:
+        fail_on: tuple = ("secrets",), dead: bool = True, drift: bool = True, commit_language: str = "en") -> dict:
     from . import health, secret_scan
     from .change_risk import assess, read_diff
     from .config import scan_codebase
@@ -126,7 +126,7 @@ def run(root: str, *, base: Optional[str] = None, storage: Optional[str] = None,
                        ignored_path_fragments=ignored)
     layer.rebuild(force=False)
     G = layer.graph
-    history = GitHistory(root, where / "history.sqlite")
+    history = GitHistory(root, where / "history.sqlite", commit_language=commit_language)
     cfg = {"path": root, "supported_extensions": exts, "ignored_path_fragments": ignored}
     hold = lambda: contextlib.nullcontext(G)  # noqa: E731
     rep = health.report(hold, root, history, Store(where), view="findings", limit=10 ** 6, days=days)

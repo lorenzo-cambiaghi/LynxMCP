@@ -322,14 +322,16 @@ def _blamed(root: str, fix: dict) -> Optional[str]:
     return votes.most_common(1)[0][0] if votes else None
 
 
-def check(root: str, *, sample: int = 30, window_days: int = CHECK_WINDOW_DAYS, max_commits: int = 3000) -> dict:
+def check(root: str, *, sample: int = 30, window_days: int = CHECK_WINDOW_DAYS, max_commits: int = 3000,
+          commit_language: str = "en") -> dict:
     """Rank the commit that wrote the lines each sampled fix removed, among
     the commits of the window before the fix, by the fused signals and by
     recency alone. The graph is today's, so it is left out."""
-    from .history import FIX_MESSAGE
+    from .history import fix_pattern
+    fix_rule = fix_pattern(commit_language)
     every = load_commits(root, max_commits=max_commits)
     by_hash = {c["hash"]: i for i, c in enumerate(every)}
-    fixes = [c for c in every if FIX_MESSAGE.search(c["subject"])]
+    fixes = [c for c in every if fix_rule.search(c["subject"])]
     cases = []
     for fix in fixes:
         if len(cases) >= sample:
@@ -341,7 +343,7 @@ def check(root: str, *, sample: int = 30, window_days: int = CHECK_WINDOW_DAYS, 
         before = [c for c in every[i + 1:] if fix["ts"] - c["ts"] <= window_days * 86400]
         if culprit not in {c["hash"] for c in before} or len(before) < 3:
             continue
-        symptom = re.sub(FIX_MESSAGE, " ", fix["subject"])
+        symptom = fix_rule.sub(" ", fix["subject"])
         ranked = rank(before, symptom, limit=len(before))["suspects"]
         pos = next((k + 1 for k, s in enumerate(ranked) if culprit.startswith(s["commit"])), len(before))
         recency = next(k + 1 for k, c in enumerate(before) if c["hash"] == culprit)

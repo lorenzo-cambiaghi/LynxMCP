@@ -40,12 +40,12 @@ def _lang(source):
 
 
 def test_default_is_english(tmp_path):
-    assert _lang(_load(tmp_path)) == {"code": "en", "comments": "en"}
+    assert _lang(_load(tmp_path)) == {"code": "en", "comments": "en", "commits": "en"}
 
 
 def test_codes_are_read(tmp_path):
-    assert _lang(_load(tmp_path, {"code": " EN ", "comments": "it"})) == {"code": "en", "comments": "it"}
-    assert _lang(_load(tmp_path, {"comments": "de"})) == {"code": "en", "comments": "de"}
+    assert _lang(_load(tmp_path, {"code": " EN ", "comments": "it"})) == {"code": "en", "comments": "it", "commits": "en"}
+    assert _lang(_load(tmp_path, {"comments": "de"})) == {"code": "en", "comments": "de", "commits": "en"}
 
 
 @pytest.mark.parametrize("bad, words", [

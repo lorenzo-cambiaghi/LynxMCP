@@ -1262,7 +1262,7 @@ def _cmd_wiki(args) -> int:
     """`lynx wiki [PATH]`: a page of the wiki built from the code (a folder
     or a file), or with --export every page as Markdown (lynx/wiki.py)."""
     from . import wiki as wk
-    from .history import GitHistory, store_for
+    from .history import history_for
     from .query_cli import _GitOnly, _is_codebase, resolve_backend
 
     manager = _GitOnly(_load_config_or_exit(getattr(args, "config", None)))
@@ -1276,7 +1276,7 @@ def _cmd_wiki(args) -> int:
     if G is None:
         print(f"error: source {source!r} has no graph on disk: the wiki is built from it", file=sys.stderr)
         return 2
-    history = GitHistory(cfg["path"], store_for(b.storage_dir)) \
+    history = history_for(cfg, b.storage_dir) \
         if (cfg.get("git_integration") or {}).get("enabled") else None
     try:
         from .decisions import read_decisions
@@ -1312,7 +1312,7 @@ def _cmd_suspects(args) -> int:
         return 2
     try:
         if args.check:
-            out = sp.check(root, sample=args.sample)
+            out = sp.check(root, sample=args.sample, commit_language=args.commit_language)
             text = sp.render_check(out)
         else:
             symptom = " ".join(args.symptom or [])
@@ -1349,6 +1349,7 @@ def _cmd_ci(args) -> int:
     base = args.base if args.base is not None else ci.auto_base()
     try:
         r = ci.run(args.path or ".", base=base or None, storage=args.storage, days=args.days,
+                   commit_language=args.commit_language,
                    coverage_report=args.coverage, min_coverage=args.min_coverage, fail_on=fail_on,
                    dead=not args.no_dead_code, drift=not args.no_doc_drift)
     except Exception as e:  # git missing, a base that does not exist: one line, exit 2
@@ -1500,7 +1501,7 @@ def _cmd_brief(args) -> int:
     it, printed, or written into CLAUDE.md / AGENTS.md between its markers
     (lynx/brief.py). Reads the graph on disk and git; no index to load."""
     from .brief import build, write
-    from .history import GitHistory, store_for
+    from .history import history_for
     from .query_cli import _GitOnly, _is_codebase, resolve_backend
 
     manager = _GitOnly(_load_config_or_exit(getattr(args, "config", None)))
@@ -1520,7 +1521,7 @@ def _cmd_brief(args) -> int:
         return 2
     b = manager.backends[source]
     cfg = b.source_config
-    history = (GitHistory(cfg["path"], store_for(b.storage_dir))
+    history = (history_for(cfg, b.storage_dir)
                if (cfg.get("git_integration") or {}).get("enabled") else None)
     text = build(cfg["path"], G, history=history)
     if getattr(args, "write", None):

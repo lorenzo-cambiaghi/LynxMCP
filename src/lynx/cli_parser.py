@@ -477,6 +477,9 @@ def _build_parser() -> argparse.ArgumentParser:
     sp_sus.add_argument("--check", action="store_true",
                         help="Rank, for a sample of past fixes, the commit that wrote the lines each removed.")
     sp_sus.add_argument("--sample", type=int, default=30, help="With --check: how many fix commits (default 30).")
+    sp_sus.add_argument("--commit-language", default="en", metavar="CODE",
+                        help="With --check: the language the commit messages are written in (ISO 639-1, "
+                             "default en); its words for a fix join the English ones.")
     sp_sus.add_argument("--json", action="store_true", dest="as_json")
 
     sp_ci = sub.add_parser(
@@ -503,6 +506,9 @@ def _build_parser() -> argparse.ArgumentParser:
     sp_ci.add_argument("--summary", metavar="FILE", help="Write the Markdown summary (a pull request comment).")
     sp_ci.add_argument("--no-dead-code", action="store_true", help="Leave out the dead code.")
     sp_ci.add_argument("--no-doc-drift", action="store_true", help="Leave out the docs that name missing code.")
+    sp_ci.add_argument("--commit-language", default="en", metavar="CODE",
+                       help="The language the commit messages are written in (ISO 639-1, default en), for "
+                            "telling fix commits.")
     sp_ci.add_argument("--json", action="store_true", dest="as_json")
 
     sp_sec = sub.add_parser(

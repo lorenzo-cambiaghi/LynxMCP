@@ -17,7 +17,10 @@ What the numbers mean:
   (or per name when a commit has none), as the repository's .mailmap maps
   them; the bus factor is the fewest authors behind 80% of those commits;
 - fix commits: commits whose message says fix, bug, hotfix, regression or
-  crash (`fix:` and `fix(..):` included). A rule on words, and said so.
+  crash (`fix:` and `fix(..):` included), and the words of the language the
+  source writes its commits in (`language.commits`: an Italian history says
+  correzione, corregge, difetto, regressione, guasto, rotto). A rule on
+  words, and said so.
 """
 from __future__ import annotations
 
@@ -32,6 +35,29 @@ from pathlib import Path
 
 LARGE_COMMIT = 40
 FIX_MESSAGE = re.compile(r"(?i)(^(fix|hotfix|bugfix)(\([^)]*\))?!?:)|\b(fix|fixes|fixed|bug|bugs|bugfix|hotfix|regression|crash)\b")
+# The words that say a fix in a language other than English, added to the
+# English ones (a history mixes them). Words that also mean something else
+# stay out: Italian "corretto" is as often "right" as "corrected", and
+# "risolti" is as often a merge's conflicts as a bug.
+FIX_WORDS = {
+    "it": r"correzion[ei]|corregg\w*|difett[oi]|regression[ei]|guast[oaie]|rott[oaie]",
+}
+
+
+def fix_pattern(language: str = "en") -> "re.Pattern":
+    """The fix rule for a history written in `language` (ISO 639-1)."""
+    words = FIX_WORDS.get((language or "en").lower())
+    if not words:
+        return FIX_MESSAGE
+    return re.compile(FIX_MESSAGE.pattern + rf"|\b({words})\b")
+
+
+def history_for(source_config: dict, storage_dir) -> "GitHistory":
+    """The GitHistory of a codebase source, with its commits' language."""
+    return GitHistory(source_config["path"], store_for(storage_dir),
+                      commit_language=(source_config.get("language") or {}).get("commits", "en"))
+
+
 _SCHEMA = 1
 _SEP_RECORD, _SEP_FIELD = "\x1e", "\x1f"
 
@@ -104,9 +130,11 @@ class GitHistoryError(RuntimeError):
 
 
 class GitHistory:
-    def __init__(self, source_path, store_path):
+    def __init__(self, source_path, store_path, commit_language: str = "en"):
         self.source = os.path.normpath(os.path.abspath(str(source_path)))
         self.store_path = Path(store_path)
+        self.commit_language = (commit_language or "en").lower()
+        self._fix = fix_pattern(self.commit_language)
         self._lock = threading.Lock()
         self._top = None
         self._prefix = None
@@ -157,6 +185,19 @@ class GitHistory:
         """)
         return db
 
+    def _relabel_fixes(self, db) -> None:
+        """Mark the fix commits again from their subjects, which the store
+        keeps, when the language of the commits changed: no git, no re-read.
+        A store from before the setting was read with the English words."""
+        held = self._meta(db, "fix_lang") or "en"
+        if held == self.commit_language:
+            return
+        with db:
+            rows = db.execute("SELECT id, subject FROM commits").fetchall()
+            db.executemany("UPDATE commits SET fix = ? WHERE id = ?",
+                           [(1 if self._fix.search(s or "") else 0, i) for i, s in rows])
+            db.execute("INSERT OR REPLACE INTO meta VALUES ('fix_lang', ?)", (self.commit_language,))
+
     def _meta(self, db, key):
         row = db.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
         return row[0] if row else None
@@ -189,6 +230,8 @@ class GitHistory:
                 last = self._meta(db, "head")
                 if self._meta(db, "schema") != str(_SCHEMA) or self._meta(db, "prefix") != self._prefix:
                     last = None
+                else:
+                    self._relabel_fixes(db)
                 if last == head:
                     return {"commits": db.execute("SELECT count(*) FROM commits").fetchone()[0], "read": 0}
                 # A last commit the branch no longer contains (a rebase, a
@@ -211,6 +254,7 @@ class GitHistory:
                 db.execute("INSERT OR REPLACE INTO meta VALUES ('head', ?)", (head,))
                 db.execute("INSERT OR REPLACE INTO meta VALUES ('schema', ?)", (str(_SCHEMA),))
                 db.execute("INSERT OR REPLACE INTO meta VALUES ('prefix', ?)", (self._prefix,))
+                db.execute("INSERT OR REPLACE INTO meta VALUES ('fix_lang', ?)", (self.commit_language,))
                 db.commit()
                 return {"commits": db.execute("SELECT count(*) FROM commits").fetchone()[0], "read": read}
             finally:
@@ -252,7 +296,7 @@ class GitHistory:
             key = hashlib.sha1(who.encode("utf-8")).hexdigest()[:12]
             cur = db.execute("INSERT OR IGNORE INTO commits (hash, ts, author, author_key, subject, fix, nfiles)"
                              " VALUES (?, ?, ?, ?, ?, ?, ?)",
-                             (sha, int(ts or 0), name, key, subject, 1 if FIX_MESSAGE.search(subject) else 0, len(rows)))
+                             (sha, int(ts or 0), name, key, subject, 1 if self._fix.search(subject) else 0, len(rows)))
             if cur.rowcount:
                 cid = cur.lastrowid
                 db.executemany("INSERT INTO changes VALUES (?, ?, ?, ?)", [(cid, p, a, d) for p, a, d in rows])

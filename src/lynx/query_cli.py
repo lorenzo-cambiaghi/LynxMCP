@@ -403,9 +403,9 @@ class _GitOnly:
         }
 
     def history(self, source, target="", days=180):
-        from .history import GitHistory, store_for
+        from .history import history_for
         b = self.backends[source]
-        return GitHistory(b.source_config["path"], store_for(b.storage_dir)).summary(target, days=days)
+        return history_for(b.source_config, b.storage_dir).summary(target, days=days)
 
     def recipe(self, source, like):
         import os
@@ -417,11 +417,11 @@ class _GitOnly:
 
     def why(self, source, target=""):
         from .decisions import why
-        from .history import GitHistory, store_for
+        from .history import history_for
         b = self.backends[source]
         cfg = b.source_config
         git = (cfg.get("git_integration") or {}).get("enabled")
-        history = GitHistory(cfg["path"], store_for(b.storage_dir)) if git else None
+        history = history_for(cfg, b.storage_dir) if git else None
         return why(cfg["path"], target, history=history, G=self._graph(source) if target else None)
 
     def _graph(self, source):
@@ -444,10 +444,10 @@ class _GitOnly:
 
     def change_risk(self, source, base=None):
         from .change_risk import assess
-        from .history import GitHistory, store_for
+        from .history import history_for
         b = self.backends[source]
         return assess(b.source_config["path"], self._graph(source),
-                      GitHistory(b.source_config["path"], store_for(b.storage_dir)), base,
+                      history_for(b.source_config, b.storage_dir), base,
                       coverage=self._coverage(source))
 
     def doc_drift(self, source, target="", include_possible=False, limit=200):
@@ -470,14 +470,14 @@ class _GitOnly:
         from .coverage import tested
         from .findings import Store
         from .health import report
-        from .history import GitHistory, store_for
+        from .history import history_for
         b = self.backends[source]
         G = self._graph(source)
         if G is None:
             raise ValueError(f"source {source!r} has no graph on disk: health needs the branches it counts")
         root = b.source_config["path"]
         cov = self._coverage(source)
-        return report(lambda: contextlib.nullcontext(G), root, GitHistory(root, store_for(b.storage_dir)),
+        return report(lambda: contextlib.nullcontext(G), root, history_for(b.source_config, b.storage_dir),
                       Store(b.storage_dir), target=target, days=days, limit=limit, view=view, mark=mark,
                       tested=lambda g: tested(g, root, cov),
                       dead_code=lambda t: self.dead_code(source, t, limit=500),

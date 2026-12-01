@@ -199,12 +199,14 @@ def _resolve_path(value: str, base: Path) -> Path:
 
 
 _LANGUAGE_CODE = re.compile(r"^[a-z]{2}$")
-DEFAULT_LANGUAGE = {"code": "en", "comments": "en"}
+DEFAULT_LANGUAGE = {"code": "en", "comments": "en", "commits": "en"}
 
 
 def _language(name: str, raw: dict) -> dict:
-    """`language`: what a codebase's code and comments are written in, as
-    ISO 639-1 codes, English by default. Lynx tells the agent to write its
+    """`language`: what a codebase's code, comments and commit messages
+    are written in, as ISO 639-1 codes, English by default. The commits'
+    language adds its words to the rule that tells a fix commit
+    (lynx/history.py). Lynx tells the agent to write its
     search queries in the code's language whatever language the user writes
     in: on a private C# library, requests in Italian found the right file
     for none of the 65 that named no identifier, the same requests in
@@ -219,7 +221,7 @@ def _language(name: str, raw: dict) -> dict:
     unknown = sorted(set(lang) - set(DEFAULT_LANGUAGE))
     if unknown:
         _config_error(f"source {name!r}: unknown key(s) in 'language': {', '.join(unknown)} "
-                      f"(only 'code' and 'comments')")
+                      f"(only 'code', 'comments' and 'commits')")
     out = {}
     for key, default in DEFAULT_LANGUAGE.items():
         value = str(lang.get(key, default)).strip().lower()
