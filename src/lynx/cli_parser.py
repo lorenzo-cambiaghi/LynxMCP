@@ -228,9 +228,11 @@ def _add_query_parsers(sub) -> None:
     _common(sp_health, source_help="Codebase source with git and the graph.")
     sp_health.add_argument("--days", type=int, default=180, help="Window of commits (default 180).")
     sp_health.add_argument("--limit", type=int, default=20, help="How many files to list (default 20).")
-    sp_health.add_argument("--view", choices=["hotspots", "queue", "findings"], default="hotspots",
+    sp_health.add_argument("--view", choices=["hotspots", "queue", "findings", "plans"], default="hotspots",
                            help="hotspots (default); queue: the findings to fix first, with the first step, "
-                                "the gain and the tests to run; findings: all of them with their ids.")
+                                "the gain and the tests to run; findings: all of them with their ids; plans: "
+                                "refactoring plans (extract class or method, split file, break a circle, move "
+                                "a method, remove dead code) with the callers to update.")
     sp_health.add_argument("--mark", metavar="'ID STATUS [NOTE]'",
                            help="Give a finding a status: acknowledged, false_positive, resolved or open.")
 

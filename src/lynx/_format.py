@@ -368,6 +368,60 @@ def _format_health_queue(head: str, d: dict) -> list:
     return lines
 
 
+_PLAN_KIND = {"god_class": "extract class", "large_file": "split file", "file_cycle": "break a circle",
+              "long_function": "extract method", "move_method": "move method", "remove_dead_code": "remove dead code"}
+
+
+def _format_plan(i: int, p: dict) -> list:
+    out = [f"  {i}. {p['title']}  ({p['path']}:{p['line']}; {p.get('commits') or 0} commits in the window; "
+           f"id {p['id']})"]
+    for g in p.get("groups") or ():
+        what = ", ".join(g["methods"][:8]) + (f" and {len(g['methods']) - 8} more" if len(g["methods"]) > 8 else "")
+        out.append(f"     - {what}" + (f"  (fields: {', '.join(g['fields'][:6])})" if g.get("fields") else ""))
+    if p.get("keep"):
+        out.append(f"     stays: {', '.join(p['keep']['methods'][:6])}"
+                   + (f" and {p['keep']['count'] - 6} more" if p["keep"]["count"] > 6 else "")
+                   + (f"; set apart, they use most fields: {', '.join(p['apart'][:6])}" if p.get("apart") else ""))
+    for part in p.get("parts") or ():
+        used = (f"; used by {part['used_by_total']} files: {', '.join(part['used_by'][:4])}"
+                if part.get("used_by_total") else "")
+        out.append(f"     - {part['file']}: {', '.join(part['symbols'][:6])}"
+                   + (f" and {part['count'] - 6} more" if part["count"] > 6 else "") + f" ({part['lines']} lines{used})")
+    for r in (p.get("refs") or [])[:6]:
+        out.append(f"     - line {r['line']}: {r['from']} -> {r['to']} ({r['relation']})")
+    if p.get("refs_total", 0) > 6:
+        out.append(f"     ... {p['refs_total']} references in all")
+    for n, step in enumerate(p.get("steps") or (), 1):
+        out.append(f"     {n}) {step}")
+    c = p.get("callers") or {}
+    if c.get("total"):
+        out.append(f"     Callers to update ({c['total']}): "
+                   + ", ".join(f"{x['label']} ({x['file']}:{x['line']})" for x in c["list"][:5])
+                   + (" ..." if c["total"] > 5 else ""))
+    tests = p.get("tests") or []
+    if tests:
+        out.append("     Tests to run: " + ", ".join(f"{t['label']} ({t['file']})" for t in tests) + ".")
+    elif p.get("kind") != "remove_dead_code":
+        out.append("     No test reaches it: write one before the change.")
+    if p.get("check"):
+        out.append(f"     Check: {p['check']}")
+    return out
+
+
+def _format_health_plans(head: str, d: dict) -> list:
+    plans = d.get("plans") or []
+    kinds = ", ".join(f"{n} {_PLAN_KIND.get(k, k)}" for k, n in (d.get("plans_kinds") or {}).items())
+    lines = [f"{head}: refactoring plans, most needed first, {len(plans)} of {d.get('plans_total', 0)} candidates"
+             + (f" ({kinds})" if kinds else "") + ":"]
+    if not plans:
+        lines.append("  No plan: no class, file, circle, long function, misplaced method or dead code calls for one.")
+    for i, p in enumerate(plans, 1):
+        lines += _format_plan(i, p)
+    lines.append("  A plan is worked out from the graph and the syntax tree, with no model; mark='ID STATUS' on its "
+                 "id holds for the finding too.")
+    return lines
+
+
 def _format_health_findings(head: str, d: dict) -> list:
     lines = [f"{head}: {_findings_head(d)}."]
     rule = None
@@ -397,6 +451,8 @@ def _format_health(source: str, d: dict) -> str:
     view = d.get("view") or "hotspots"
     if view == "queue":
         return "\n".join(pre + _format_health_queue(head, d))
+    if view == "plans":
+        return "\n".join(pre + _format_health_plans(head, d))
     if view == "findings":
         return "\n".join(pre + _format_health_findings(head, d))
     rows = d.get("files") or []

@@ -144,7 +144,7 @@ def check(metrics: dict, index: dict, *, days: int = 180, now: float | None = No
 # findings (lynx/findings.py): what to fix first, and what each rule is worth
 # ----------------------------------------------------------------------
 
-VIEWS = ("hotspots", "queue", "findings")
+VIEWS = ("hotspots", "queue", "findings", "plans")
 QUEUE_NOW, QUEUE_NEXT, QUEUE_LATER = 10, 15, 5
 CHECK_MIN_FILES = 5
 
@@ -160,6 +160,17 @@ def _recent(index: dict, days: int, now: float) -> dict:
     return out
 
 
+def _ranked(f: dict, status: str, recent: dict, reached: set) -> dict:
+    """A finding with what ranks it: the commits and fix commits of its
+    file in the window, whether a test reaches it, and its priority,
+    severity x sqrt(1 + commits), half again when no test reaches it."""
+    from .findings import SEVERITY
+    commits, fixes = recent.get(f["path"], (0, 0))
+    untested = f.get("node") is not None and f["node"] not in reached
+    return {**f, "status": status, "commits": commits, "fixes": fixes, "untested": untested,
+            "priority": round(SEVERITY[f["severity"]] * math.sqrt(1 + commits) * (1.5 if untested else 1), 2)}
+
+
 def fix_first(found: list, recent: dict, reached: set, marks: dict) -> dict:
     """The findings as a queue. Now: high or medium in code that changed in
     the window; next: the rest of the code that changed; later: code nobody
@@ -173,10 +184,8 @@ def fix_first(found: list, recent: dict, reached: set, marks: dict) -> dict:
         status = (marks.get(f["id"]) or {}).get("status", "open")
         if status == "false_positive":
             continue
-        commits, fixes = recent.get(f["path"], (0, 0))
-        untested = f.get("node") is not None and f["node"] not in reached
-        item = {**f, "status": status, "commits": commits, "fixes": fixes, "untested": untested,
-                "priority": round(SEVERITY[f["severity"]] * math.sqrt(1 + commits) * (1.5 if untested else 1), 2)}
+        item = _ranked(f, status, recent, reached)
+        commits = item["commits"]
         if status == "acknowledged" or not commits:
             later.append(item)
         elif SEVERITY[f["severity"]] >= 2:
@@ -219,11 +228,51 @@ def rule_checks(found: list, sizes: dict, recent: dict, days: int) -> list:
     return out
 
 
+def _other_plans(G, root, gv, ctx, dead_code, target) -> list:
+    """The plans no finding brings: methods that belong to another class,
+    and dead code."""
+    from . import refactor_plans as rp
+    dead = None
+    if dead_code is not None:
+        try:
+            dead = dead_code("" if target == "." else target)
+        except Exception:  # no word on dead code is no reason to give no plan
+            dead = None
+    return rp.move_methods(G, root, gv, ctx) + rp.remove_dead(dead)
+
+
+def _plans(hold, root, gv, found, marks, recent, reached, dead_code, target, limit) -> dict:
+    """The refactoring plans (lynx/refactor_plans.py) of the findings that
+    call for a change of structure, the methods that belong to another
+    class and the dead code, most needed first. A finding marked false
+    positive has no plan; one acknowledged comes last."""
+    from . import refactor_plans as rp
+    with hold() as G:
+        ctx = rp.context(G, root, gv)
+        candidates = [f for f in found if f["rule"] in rp.PLAN_RULES] + _other_plans(G, root, gv, ctx, dead_code,
+                                                                                     target)
+        ranked = []
+        for f in candidates:
+            status = (marks.get(f["id"]) or {}).get("status", "open")
+            if status == "false_positive":
+                continue
+            item = _ranked(f, status, recent, reached)
+            if status == "acknowledged":
+                item["priority"] = round(item["priority"] / 4, 2)
+            ranked.append(item)
+        ranked.sort(key=lambda f: (-f["priority"], f["path"], f["line"]))
+        plans = rp.build(G, root, gv, ranked, limit=max(1, limit // 2), ctx=ctx)
+    return {"plans": plans, "plans_total": len(ranked),
+            "plans_kinds": dict(Counter(f.get("kind") or f["rule"] for f in ranked).most_common())}
+
+
 def report(hold, root: str, history, store, *, target: str = "", days: int = 180, limit: int = 20,
-           view: str = "hotspots", mark: str | None = None, tested=None, now: float | None = None) -> dict:
+           view: str = "hotspots", mark: str | None = None, tested=None, now: float | None = None,
+           dead_code=None) -> dict:
     """health with its findings. `hold()` gives a context that yields the
     graph held still (the server's lock, or the graph itself); `tested(G)`
-    gives (functions the tests reach, where that comes from)."""
+    gives (functions the tests reach, where that comes from);
+    `dead_code(target)` the dead code a plan removes (view 'plans')."""
     from . import findings as fd
     from .test_reach import reached_by_tests, tests_reaching
     if view not in VIEWS:
@@ -242,7 +291,13 @@ def report(hold, root: str, history, store, *, target: str = "", days: int = 180
         fid, status, note = fd.parse_mark(mark)
         hit = next((f for f in found if f["id"] == fid), None)
         if hit is None and fid not in marks:
-            raise ValueError(f"no finding {fid} in {out['target']!r}: health(view='findings') lists their ids")
+            from .refactor_plans import context
+            with hold() as G:
+                hit = next((f for f in _other_plans(G, root, gv, context(G, root, gv), dead_code, out["target"])
+                            if f["id"] == fid), None)
+            if hit is None:
+                raise ValueError(f"no finding or plan {fid} in {out['target']!r}: health(view='findings') and "
+                                 "view='plans' list their ids")
         store.mark(fid, status, note, hit)
         marks = store.marks()
         out["marked"] = {"id": fid, "status": status, "note": note}
@@ -265,7 +320,9 @@ def report(hold, root: str, history, store, *, target: str = "", days: int = 180
         order = sorted(shown, key=lambda f: (-fd.SEVERITY[f["severity"]], f["rule"], f["path"], f["line"]))
         out["list"] = [{**f, "status": (marks.get(f["id"]) or {}).get("status", "open")}
                        for f in order[:max(limit, 50)]]
-    if view != "hotspots":
+    elif view == "plans":
+        out.update(_plans(hold, root, gv, found, marks, recent, reached, dead_code, out["target"], limit))
+    if view in ("queue", "findings"):
         out["rule_checks"] = rule_checks(shown, {p: fx.get("lines") or 0 for p, fx in facts.items()}, recent, days)
     return out
 

@@ -1444,7 +1444,7 @@ class CodebaseBackend(SourceBackend):
         from ..health import report
         return report(lambda: self.graph.reading(60.0), self.source_config["path"], self._git_history(),
                       Store(self.storage_dir), target=target, days=days, limit=limit, view=view, mark=mark,
-                      tested=self.tested)
+                      tested=self.tested, dead_code=lambda t: self.dead_code(t, limit=500))
 
     def dead_code(self, target: str = "", include_low: bool = False, limit: int = 100) -> dict:
         """The code nothing reaches: no edge in the graph, its name written

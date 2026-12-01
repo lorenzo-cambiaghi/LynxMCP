@@ -136,7 +136,7 @@ layer enabled for the source.
 | `search_diff(query, base?)` | Search only files changed vs a base branch, built for code review. (needs `git_integration`) |
 | `history(target?, days?)` | What git says about a file or folder: commits and lines changed (all time and in the last `days`), authors and the bus factor, the files that change in the same commits, and the commits that fixed bugs in it. (needs `git_integration`) |
 | `change_risk(base?)` | What the uncommitted changes, or with `base` a whole branch, touch and may break: changed symbols, outside code that uses them, usual partners left out, tests that reach them, bug history and size. (needs `git_integration`; the graph adds symbols, dependents and tests) |
-| `health(target?, days?, view?, mark?)` | The hotspots of a source or folder: code files ranked by commits in `days` times the square root of one plus their branches, with each file's most branched and longest function and how many of its functions a test reaches (any function in a test file, through calls, up to four calls deep: read from the graph, not run), the hotspots no test reaches, and how that ranking did on this repository: scored with the history up to 90 days ago, how many of its top 20 had a fix commit since, against all files. `view="queue"` gives the findings to fix first and `view="findings"` all of them with their ids; `mark="ID STATUS [note]"` keeps a verdict on one (see What to fix first). (full profile; needs `git_integration` and the graph) |
+| `health(target?, days?, view?, mark?)` | The hotspots of a source or folder: code files ranked by commits in `days` times the square root of one plus their branches, with each file's most branched and longest function and how many of its functions a test reaches (any function in a test file, through calls, up to four calls deep: read from the graph, not run), the hotspots no test reaches, and how that ranking did on this repository: scored with the history up to 90 days ago, how many of its top 20 had a fix commit since, against all files. `view="queue"` gives the findings to fix first, `view="findings"` all of them with their ids and `view="plans"` refactoring plans; `mark="ID STATUS [note]"` keeps a verdict on one (see What to fix first). (full profile; needs `git_integration` and the graph) |
 | `doc_drift(target?, include_possible?)` | The Markdown and reStructuredText of a source, outside fenced code, checked against its files: a link `[text](path)` to a file that does not exist (certain); a path in backticks with a `/` and a code, doc or config extension that matches no file from the doc's folder, the root, or as the end of a file's path (likely); and with `include_possible`, a name that reads as code (`Foo.bar()`, `snake_case`, `CamelCase`) written in no code file (possible). Web links, anchors, placeholders, paths from `/`, links out of the source and the history docs (CHANGELOG, HISTORY, NEWS, RELEASE_NOTES) are not checked. (full profile) |
 | `why(target?)` | The decisions the repository records, and what each governs. It reads two kinds: decision files, Markdown named `NNNN-title.md` in a decisions folder (`docs/decisions`, `docs/adr`, `doc/adr` and the like), with a `Status:` line or section, a `Date:`, a `Scope:` or front matter, and a `## Decision` section; and comments that start with `WHY:` or `DECISION:` in any language, with the comment lines that follow. A decision file governs the paths its scope names and the source paths it writes in backticks or links to; a comment governs its file and the function it sits in. A target that is a file or folder gets the decisions that govern it, a symbol gets the comments inside it and the decisions of its file or naming it, other words the decisions that share them. With no target: what is in force (pinned first), what needs review (its code changed in 10 commits or more since its date) and what is stale (a path it governs is gone). A decision is in force when it is accepted and committed; a proposed or uncommitted one is background, a superseded, deprecated or rejected one retired. `lynx why --add TITLE --decision TEXT --scope PATH` writes a new decision file, and `lynx why --check` fails when one is stale or needs review. No model is called. |
 | `recipe(like)` | Before adding another one of something (a tool, a panel, a command, an exporter): what a complete addition touches in this repository, learned from the commits that added the siblings of `like`. The siblings are the first family with two or more members: the names written next to `like` in a literal list, tuple or dict (as strings of the same shape), the types that derive from its base, or the symbols of its kind in its file or folder that share the first or last word of its name. The commit that added each is the oldest that wrote its name in that file; one that brought in more than two at once (a move, a generated batch) and a sweep of more than 40 files are left out, and the 8 latest are kept. The answer lists the files at least half of those commits changed, with the lines that name a sibling (where a new one is registered), the kinds of new file they added (`tests/test_*.py`), and the commits. With a path, the same for a new file of its folder and name pattern, learned from the commits that added the others. (needs `git_integration`; the graph adds the families by base and by name) |
@@ -1354,6 +1354,29 @@ window, against all files, and against the same number of your largest
 files. A rule that does no better than the largest files is said to do no
 better than size. The code is today's and the fixes are past, so a fix may
 have shaped what a rule sees now; the answer says that too.
+
+#### Refactoring plans
+
+`health(view="plans")`, or `lynx health --view plans`, turns the findings
+that call for a change of structure into plans, most needed first (the
+order of the queue). They are worked out from the graph and the syntax
+tree, with no model:
+
+| Plan | From | What it says |
+|---|---|---|
+| Extract class | a class with many methods | its methods grouped by the fields they share (a call between two methods joins them; a constructor, or a method that uses most fields, is set apart); when the fields tie every method together, groups by the words of the method names, to read as seams |
+| Split file | a large file | its top-level symbols grouped by the references between them, each group with the file it would go to and the files that use it; a group too small to be worth a file stays, and so does the entry point |
+| Break a circle | files that import each other | the link with the fewest references and those references, line by line |
+| Move method | a method | it calls another class's methods three times or more, and more than twice as often as its own class's |
+| Remove dead code | `dead_code` | the private symbols nothing reaches, file by file |
+| Extract method | a long function | its longest block (blocks are parted by blank lines, comments and the functions defined inside), the names it reads that were set before it (its parameters) and the names it sets that are read after it (what it returns) |
+
+Each plan lists its steps, the callers to update, the tests that reach the
+code it moves, and what its reading cannot see: a call the graph could not
+bind is not counted, and a name changed in place (a list appended to) is
+not seen as set. A plan has the id of the finding it comes from, so
+`mark` on that id holds for both; a move or a removal has an id of its own,
+which `mark` takes too.
 
 #### Command output, distilled
 

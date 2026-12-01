@@ -576,8 +576,8 @@ def parse_mark(text: str) -> tuple:
 
 # A circle is drawn by imports (calls both ways make most code one circle);
 # every reference between two files weighs their link.
-_CYCLE_RELATIONS = frozenset({"imports"})
-_LINK_RELATIONS = frozenset({"imports", "calls", "uses_type", "inherits"})
+_CYCLE_RELATIONS = frozenset({"imports", "imports_from"})
+_LINK_RELATIONS = frozenset({"imports", "imports_from", "calls", "uses_type", "inherits"})
 
 
 def graph_view(G, root: str, target: str = "") -> dict:
