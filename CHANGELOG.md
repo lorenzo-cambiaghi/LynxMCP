@@ -216,6 +216,21 @@ alone. On this repository, over 40 fixes with a median of 116 candidate
 commits each, the commit came first 23% of the time and in the top five 65%
 (MRR 0.40), against 5% and 10% (MRR 0.11) by recency.
 
+Vendor docs tied to the code. The pages a webdoc or PDF source keeps are
+read for the APIs they describe (the page's address, its headings, a
+dotted name opening a line) and for a note near the top that what they
+describe is obsolete or deprecated; a note about some overloads only does
+not count. A line of code that calls `Physics.Raycast` or `requests.get`
+is then tied to its page: the file hook lists the docs of what a file
+calls and, first, the calls its vendor's docs call deprecated, with the
+note and the address; `describe_symbol` does the same for the lines of a
+symbol; and `doc_drift` lists every call in the source to an API its docs
+call deprecated. A call on a variable (`rb.AddForce`) is tied by its member
+only when one page alone has a member of that name, and says so. With 21
+pages of Unity's scripting reference, a Unity project of 2,583 C# files had
+15 calls to `FindObjectOfType` and `FindObjectsOfType`, which those pages
+call obsolete; the scan took 4 seconds.
+
 ### Changed
 
 Each thread parses with a tree-sitter parser of its own. The indexer, the
