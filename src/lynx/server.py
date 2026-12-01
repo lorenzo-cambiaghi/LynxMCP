@@ -186,6 +186,7 @@ from ._format import (
     _format_dead_code,
     _format_doc_drift,
     _format_why,
+    _format_recipe,
 )
 
 
@@ -604,7 +605,7 @@ def _register_search_tools(mcp, manager):
         # Called by Claude Code's PostToolUse hook on Read and the edit tools
         # (type mcp_tool), not by the model: see file_context.py. Whatever
         # goes wrong, the answer is "{}" and the agent goes on unaware.
-        from .file_context import decide
+        from .file_context import EDIT_TOOLS, decide
         try:
             found = _source_file(manager, file_path) if file_path else None
             if not found:
@@ -612,7 +613,7 @@ def _register_search_tools(mcp, manager):
             name, rel, _target = found
             backend = manager.backends[name]
             return decide(tool, rel, session, backend.session_log(),
-                          lambda: backend.file_context(rel),
+                          lambda: backend.file_context(rel, for_edit=tool in EDIT_TOOLS),
                           symbols=lambda: backend.edited_symbols(rel, new_string))
         except Exception as e:
             print(f"[server] file_context: nothing added ({e})", file=sys.stderr)
@@ -1143,6 +1144,21 @@ def _register_combined_tools(mcp, manager, *, has_graph: bool = False):
             except Exception as e:
                 return f"Error: {e}"
             return _format_change_risk(src, out)
+
+        # recipe reads git, and the graph when there is one.
+        _desc_recipe = _tool_desc("recipe")
+
+        @mcp.tool(name="recipe", description=_desc_recipe, annotations=_ANN_READ)
+        def _recipe(
+            like: Annotated[str, Field(description=_param("recipe.like"))],
+            source: _SourceArg = None,
+        ) -> str:
+            try:
+                src = _resolve_source(manager, source, predicate=_has_git, kind="git-enabled codebase source")
+                out = manager.recipe(src, like)
+            except Exception as e:
+                return f"Error: {e}"
+            return _format_recipe(src, out)
 
     # health counts branches in the graph and commits in git: both, or no tool.
     def _has_git_and_graph(backend):

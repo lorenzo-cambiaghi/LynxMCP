@@ -833,6 +833,38 @@ def _format_similar_results(results: list, root=None) -> str:
     return "\n".join(lines)
 
 
+def _format_recipe(source: str, d: dict) -> str:
+    """Render a `recipe` answer: what the additions of the target's siblings
+    changed, the lines that list them, the new files they added."""
+    import datetime as _dt
+
+    def day(ts):
+        return _dt.datetime.fromtimestamp(ts, _dt.timezone.utc).strftime("%Y-%m-%d") if ts else "?"
+
+    head = f"a new one like {d.get('target')!r} in {source!r}"
+    if not d.get("family"):
+        return (f"{head}: no siblings to learn from. Lynx looks for the names listed with it, the types sharing "
+                f"its base, the symbols of its kind and name shape near it, or, for a file, the files of its "
+                f"folder and name pattern, and for two or more of them added one or two at a time.")
+    if not d.get("siblings"):
+        return f"{head}: its siblings ({d['family']}) were not added one at a time, so they teach nothing."
+    n = len(d["siblings"])
+    lines = [f"{head}: learned from the {n} commits that added its siblings ({d['family']})."]
+    if d.get("files"):
+        lines.append("Files those additions changed (share of the additions; lines that name a sibling):")
+        for f in d["files"]:
+            at = f" lines {', '.join(str(x) for x in f['lines'])}" if f.get("lines") else ""
+            lines.append(f"  {f['path']}  {round(f['share'] * 100)}%{at}")
+    if d.get("new_files"):
+        lines.append("New files they added:")
+        for f in d["new_files"]:
+            lines.append(f"  {f['pattern']}  {round(f['share'] * 100)}%  e.g. {f['example']}")
+    lines.append("The additions:")
+    for s in d["siblings"]:
+        lines.append(f"  {s['commit']} {day(s['date'])} {s['name']}: {s['subject'][:120]}")
+    return "\n".join(lines)
+
+
 def _decision_line(d: dict) -> str:
     where = d["id"] if d.get("kind") == "file" else f"{d['path']}:{d['line']}"
     bits = [d.get("status") or "?"]

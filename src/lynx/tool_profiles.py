@@ -46,6 +46,7 @@ ALL_TOOLS: Tuple[str, ...] = (
     "dead_code",
     "doc_drift",
     "why",
+    "recipe",
     "feedback",
     "list_sources",
     "get_rag_status",
@@ -89,6 +90,9 @@ STANDARD_TOOLS: Tuple[str, ...] = CORE_TOOLS + (
     # Why the code is shaped this way, from the decisions the repository
     # records: what an agent should know before it changes code a team chose.
     "why",
+    # What a complete addition of another one touches, learned from the
+    # commits that added its siblings: fitting new code in is the job.
+    "recipe",
 )
 
 # Tools a client should load with the session instead of deferring them
@@ -116,10 +120,10 @@ DEFAULT_PROFILE = "standard"
 _NEEDS_CODEBASE = frozenset({
     "find_definition", "find_usages", "find_tests_for", "find_similar",
     "describe_symbol", "impact", "repo_overview", "module_summary",
-    "export_graph", "search_diff", "history", "change_risk", "health", "dead_code", "doc_drift", "why",
+    "export_graph", "search_diff", "history", "change_risk", "health", "dead_code", "doc_drift", "why", "recipe",
 })
 _NEEDS_GRAPH = frozenset({"graph_query", "export_graph", "health", "dead_code"})
-_NEEDS_GIT = frozenset({"search_diff", "history", "change_risk", "health"})
+_NEEDS_GIT = frozenset({"search_diff", "history", "change_risk", "health", "recipe"})
 
 
 class ToolProfileError(ValueError):

@@ -1506,7 +1506,7 @@ class CodebaseBackend(SourceBackend):
             cache["job"] = threading.Thread(target=run, daemon=True, name=f"lynx-context-{self.name}")
             cache["job"].start()
 
-    def file_context(self, rel: str, *, graph_wait: float = 1.0, days: int = 180) -> dict:
+    def file_context(self, rel: str, *, graph_wait: float = 1.0, days: int = 180, for_edit: bool = False) -> dict:
         """What the hook says about a source file (lynx/file_context.py):
         its users and tests from the graph, its history from git, its rank
         among the hotspots once the thread has it. A graph busy for longer
@@ -1547,6 +1547,16 @@ class CodebaseBackend(SourceBackend):
                 facts[k] = s.get(k) or 0
             facts["fixes"] = s.get("fixes") or []
             facts["partners"] = s.get("co_changes") or []
+            if for_edit and not s.get("commits"):
+                # A file git has never seen: what came with the files of its
+                # kind when each was added (lynx/recipes.py).
+                try:
+                    from ..recipes import file_recipe
+                    r = file_recipe(self.source_config["path"], rel)
+                    if r.get("family") and r.get("siblings"):
+                        facts["recipe"] = r
+                except Exception as e:
+                    print(f"[context] {self.name}: no recipe for {rel} ({e})", file=sys.stderr)
             if s.get("fix_commits"):
                 spots = self._fix_spots(rel, h, (rel, s["fix_commits"], s["fixes"][0]["commit"]))
                 if spots is not None:
@@ -1634,6 +1644,24 @@ class CodebaseBackend(SourceBackend):
             except TimeoutError:
                 pass
         return why(root, target, decisions=self.decisions())
+
+    def recipe(self, like: str) -> dict:
+        """What adding another one like `like` touches here, from the commits
+        that added its siblings (lynx/recipes.py). A path asks for a new
+        file of its folder and name pattern."""
+        self._before_read()
+        from ..recipes import file_recipe, recipe
+        root = self.source_config["path"]
+        like = (like or "").strip()
+        if "/" in like.replace("\\", "/") or os.path.isfile(os.path.join(root, like)):
+            return file_recipe(root, like)
+        if self.graph is not None:
+            try:
+                with self.graph.reading(10.0) as G:
+                    return recipe(G, root, like)
+            except TimeoutError:
+                pass
+        return recipe(None, root, like)
 
     def edited_symbols(self, rel: str, new_string: str) -> list:
         """The functions of a source file that now hold the text an edit

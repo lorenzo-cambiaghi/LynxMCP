@@ -33,6 +33,7 @@ from ..._format import (
     _format_module_summary,
     _format_repo_overview,
     _format_why,
+    _format_recipe,
 )
 
 
@@ -473,6 +474,12 @@ def _register_playground_routes(app) -> None:
         return _tool_text(
             lambda: _format_doc_drift(source, mgr.doc_drift(source, target, include_possible=bool(include_possible))),
         )
+
+    @app.post("/api/playground/recipe")
+    def pg_recipe(source: str = Form(...), like: str = Form(...)):
+        mgr, err = _mgr_or_err()
+        if err: return err
+        return _tool_text(lambda: _format_recipe(source, mgr.recipe(source, like)))
 
     @app.post("/api/playground/why")
     def pg_why(source: str = Form(...), target: str = Form("")):

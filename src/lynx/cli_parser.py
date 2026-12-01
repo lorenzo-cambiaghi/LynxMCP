@@ -255,6 +255,16 @@ def _add_query_parsers(sub) -> None:
 
     _add_why(sub, _common)
 
+    sp_recipe = sub.add_parser(
+        "recipe",
+        help="Before adding another one of something: what a complete addition touches here, "
+             "learned from the commits that added its siblings.",
+    )
+    sp_recipe.add_argument("like", metavar="NAME_OR_PATH",
+                           help="An existing one like the new one (a function, class or registered "
+                                "name), or a path for a new file of its folder and name pattern.")
+    _common(sp_recipe, source_help="Git-enabled codebase source.")
+
 
 def _add_why(sub, _common) -> None:
     sp_why = sub.add_parser(

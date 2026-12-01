@@ -44,6 +44,7 @@ from ._format import (
     _format_search_diff,
     _format_similar_results,
     _format_why,
+    _format_recipe,
     _format_test_results,
     _format_usage_results,
 )
@@ -406,6 +407,14 @@ class _GitOnly:
         b = self.backends[source]
         return GitHistory(b.source_config["path"], store_for(b.storage_dir)).summary(target, days=days)
 
+    def recipe(self, source, like):
+        import os
+        from .recipes import file_recipe, recipe
+        root = self.backends[source].source_config["path"]
+        if "/" in like.replace("\\", "/") or os.path.isfile(os.path.join(root, like)):
+            return file_recipe(root, like)
+        return recipe(self._graph(source), root, like)
+
     def why(self, source, target=""):
         from .decisions import why
         from .history import GitHistory, store_for
@@ -581,6 +590,28 @@ def _cmd_why(args, build_manager, muted) -> int:
     return rc
 
 
+def _cmd_recipe(args, build_manager, muted) -> int:
+    from .cli import _emit_json, _load_config_or_exit
+
+    as_json = bool(getattr(args, "as_json", False))
+    with muted(as_json):
+        manager = _GitOnly(_load_config_or_exit(getattr(args, "config", None)))
+    source, err = resolve_backend(manager, getattr(args, "source", None), _has_git,
+                                  "git-enabled codebase source")
+    if err:
+        if as_json:
+            _emit_json({"ok": False, "operation": "recipe", "source": None, "error": err})
+        else:
+            print(f"error: {err}", file=sys.stderr)
+        return 2
+    ctx = _Ctx(manager, source, as_json)
+    try:
+        data = manager.recipe(source, args.like)
+    except Exception as e:
+        return _failed(ctx, "recipe", e)
+    return _deliver(ctx, "recipe", _format_recipe(source, data), data)
+
+
 def _cmd_health(args, build_manager, muted) -> int:
     from .cli import _emit_json, _load_config_or_exit
 
@@ -621,6 +652,7 @@ _DISPATCH = {
     "dead-code": _cmd_dead_code,
     "doc-drift": _cmd_doc_drift,
     "why": _cmd_why,
+    "recipe": _cmd_recipe,
 }
 
 # The commands this module serves, for `cli.py` to route on without

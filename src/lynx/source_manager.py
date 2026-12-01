@@ -613,6 +613,10 @@ class SourceManager:
         """The docs of a codebase source that name what its code no longer has."""
         return self._require_codebase(source).doc_drift(target, include_possible=include_possible, limit=limit)
 
+    def recipe(self, source: str, like: str) -> dict:
+        """What adding another one like `like` touches in a codebase source."""
+        return self._require_codebase(source).recipe(like)
+
     def why(self, source: str, target: str = "") -> dict:
         """The decisions a codebase source records about a target."""
         return self._require_codebase(source).why(target)

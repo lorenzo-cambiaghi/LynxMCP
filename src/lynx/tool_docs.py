@@ -125,6 +125,11 @@ TOOL_DESCRIPTIONS = {
         "(certain), paths that match no file (likely), code names no code file "
         "writes (possible, with include_possible)."
     ),
+    "recipe": (
+        "Before adding another tool, panel, command or exporter: what a complete addition "
+        "touches here, from the commits that added its siblings: the files most changed, "
+        "the lines listing them, the new files added."
+    ),
     "why": (
         "Why the code is shaped this way: decisions the repository records (files like "
         "docs/decisions/0003-x.md, WHY: and DECISION: comments) governing a file, folder or "
@@ -249,6 +254,7 @@ PARAM_DESCRIPTIONS = {
     "doc_drift.target": "Folder of docs to check; empty for the whole source.",
     "doc_drift.include_possible": "Also list code names no code file writes.",
     "why.target": "File, folder, symbol or words; empty for all decisions.",
+    "recipe.like": "An existing one like the new one: name or file path.",
 
     "dead_code.target": "Folder to search; empty for the whole source.",
     "dead_code.include_low": "Also list what a framework or a convention may call.",

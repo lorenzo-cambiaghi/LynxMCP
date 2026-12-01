@@ -261,7 +261,7 @@ class _Backend:
     def session_log(self):
         return self._log
 
-    def file_context(self, rel):
+    def file_context(self, rel, for_edit=False):
         self.asked.append(rel)
         return FACTS
 

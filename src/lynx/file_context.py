@@ -243,6 +243,15 @@ def edit_lines(facts: dict, edited: set, symbols: list, now: float) -> list:
     it and this session has not touched, and the fixes that went to the code
     just edited (or recent ones to the file)."""
     out = []
+    r = facts.get("recipe")
+    if r:
+        n = len(r["siblings"])
+        files = ", ".join(f"{f['path']} ({f['commits']} of {n})" for f in r["files"][:MAX_PARTNERS + 1]
+                          if f["path"] not in edited)
+        new = ", ".join(f"a new {f['pattern']}" for f in r["new_files"][:2])
+        if files or new:
+            out.append(f"New {r['family']} came with changes to " + (files or "no other file")
+                       + (f", and {new}" if new else "") + f" (the {n} latest additions); `recipe` gives the lines.")
     if facts.get("decisions"):
         out.append("Before changing it, the decisions that govern it: " + "; ".join(facts["decisions"]) + ".")
     partners = _partners(facts, leave_out=edited)
