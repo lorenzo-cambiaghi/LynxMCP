@@ -243,6 +243,15 @@ package docstring and lists its folders and files with their size, the code
 it uses and that uses it, its owners, its hotspots and its latest commits.
 `lynx wiki --export DIR` writes every page as Markdown, linked to each other.
 
+Vue, Svelte and Astro components are read as code. Their `<script>`
+blocks, and the front matter of an Astro page, are parsed by the TypeScript
+or JavaScript grammar (by the script's `lang`) where they stand in the
+file, the template and the styles read as blanks, so chunks, graph nodes
+and findings carry the component's own line numbers. The 26 Vue components
+of a large open-source project parsed with no error into 153 symbol chunks
+and 131 functions of the graph, where they had been text before. An index
+built before re-chunks those files once, on its next build.
+
 ### Changed
 
 Each thread parses with a tree-sitter parser of its own. The indexer, the
