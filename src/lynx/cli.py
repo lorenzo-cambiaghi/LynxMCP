@@ -1202,6 +1202,41 @@ def _cmd_expand(args) -> int:
     return distill.expand(args.ref, lines=args.lines, grep=args.grep)
 
 
+def _cmd_suspects(args) -> int:
+    """`lynx suspects SYMPTOM`: the recent commits most likely to have
+    brought a symptom (lynx/suspects.py); `--check` measures the ranking on
+    the repository's own fix commits."""
+    from . import suspects as sp
+
+    root = args.path or os.getcwd()
+    if not os.path.isdir(root):
+        print(f"error: not a folder: {root}", file=sys.stderr)
+        return 2
+    try:
+        if args.check:
+            out = sp.check(root, sample=args.sample)
+            text = sp.render_check(out)
+        else:
+            symptom = " ".join(args.symptom or [])
+            if args.file:
+                symptom += "\n" + (sys.stdin.read() if args.file == "-" else
+                                   Path(args.file).read_text(encoding="utf-8", errors="replace"))
+            if not symptom.strip():
+                print("error: give the symptom: an error message, a stack trace (--file), a test name",
+                      file=sys.stderr)
+                return 2
+            out = sp.suspects(root, symptom, days=args.days, limit=args.limit)
+            text = sp.render(out)
+    except OSError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
+    if args.as_json:
+        _emit_json({"ok": True, "operation": "suspects", **out})
+    else:
+        print(text)
+    return 0
+
+
 def _cmd_ci(args) -> int:
     """`lynx ci [PATH]`: the checks of a CI job on a change, with no index
     and no configuration (lynx/ci.py). Exit 1 when a gate asked for in
@@ -1508,6 +1543,7 @@ _DISPATCH = {
     "coverage": _cmd_coverage,
     "secrets": _cmd_secrets,
     "ci": _cmd_ci,
+    "suspects": _cmd_suspects,
     "expand": _cmd_expand,
 }
 

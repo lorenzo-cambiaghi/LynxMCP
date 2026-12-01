@@ -438,6 +438,23 @@ def _build_parser() -> argparse.ArgumentParser:
     sp_distill.add_argument("--hook", action="store_true",
                             help="Claude Code's PreToolUse hook on Bash (reads the hook input on stdin).")
 
+    sp_sus = sub.add_parser(
+        "suspects",
+        help="Which recent commit most likely brought a symptom (an error, a stack trace, a failing test): "
+             "the trace, the names, the words and recency, ranks fused. --check measures it on the "
+             "repository's own fix commits.",
+    )
+    sp_sus.add_argument("symptom", nargs="*", help="The symptom, in words.")
+    sp_sus.add_argument("--file", "-f", metavar="FILE", help="Read the symptom (a stack trace, a log) from FILE, "
+                                                             "or '-' for stdin.")
+    sp_sus.add_argument("--path", metavar="DIR", help="The repository (default: the current folder).")
+    sp_sus.add_argument("--days", type=int, default=30, help="How far back to look (default 30).")
+    sp_sus.add_argument("--limit", type=int, default=10, help="How many suspects (default 10).")
+    sp_sus.add_argument("--check", action="store_true",
+                        help="Rank, for a sample of past fixes, the commit that wrote the lines each removed.")
+    sp_sus.add_argument("--sample", type=int, default=30, help="With --check: how many fix commits (default 30).")
+    sp_sus.add_argument("--json", action="store_true", dest="as_json")
+
     sp_ci = sub.add_parser(
         "ci",
         help="The checks of a CI job on a change, with no index and no configuration: findings in the changed "

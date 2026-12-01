@@ -606,6 +606,11 @@ class SourceManager:
         """What git says about a file or folder of a codebase source."""
         return self._require_codebase(source).history(target, days=days)
 
+    def suspects(self, source: str, symptom: str, days: int = 30, limit: int = 10) -> dict:
+        """The recent commits of a codebase source most likely to have
+        brought a symptom."""
+        return self._require_codebase(source).suspects(symptom, days=days, limit=limit)
+
     def history_stats(self, source: str, days: int = 180) -> dict:
         return self._require_codebase(source).history_stats(days=days)
 

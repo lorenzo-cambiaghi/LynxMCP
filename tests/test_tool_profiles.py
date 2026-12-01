@@ -268,7 +268,11 @@ def test_config_tools_block(tmp_path):
 # the structure of a codebase (cycles between folders and files, call trees
 # from its entry points, the dependency rules a team writes, the folder
 # matrix) as operations of the tool it already has (13,799 / 22,059).
-_WIRE_BUDGET = {"core": 6_650, "standard": 13_850, "full": 22_100}
+# 2026-12-01, last: history takes `symptom`, an error or a stack trace, and
+# answers with the recent commits most likely to have brought it: the first
+# question when something broke, on the tool that already reads git (13,991 /
+# 22,251 measured).
+_WIRE_BUDGET = {"core": 6_650, "standard": 14_050, "full": 22_300}
 _MAX_DESCRIPTION = 450
 
 

@@ -1521,6 +1521,33 @@ that breaks a rule dashed in purple and names the rule on hover, and
 `lynx ci --fail-on rules` fails a change that breaks one from the files it
 changes (without a base branch, any violation fails).
 
+#### Suspects: which change broke it
+
+`history(symptom="...")`, or `lynx suspects "..."` (with `--file trace.txt`
+or `--file -` for a stack trace), ranks the commits of the last 30 days
+(`days`, `--days`) by how likely each brought the symptom. Four signals
+rank them, and the ranks are fused (reciprocal rank fusion), so no single
+one has to be right:
+
+| Signal | A commit ranks high when |
+|---|---|
+| trace | it changed a file a stack trace names (Python, .NET, JavaScript, Java frames, or `path:line`), nearer the named line the higher; a path from another machine is matched by its tail |
+| names | it changed a function the symptom names: git's hunk headers say which function each change sits in; writing the name counts less |
+| words | the symptom's words appear in its message, its paths and its changed lines (BM25, identifiers split at case changes and underscores); a commit of docs and data alone is left out |
+| recency | it is newer |
+
+With the graph, a fifth signal counts the calls between what a commit
+changed and the functions the symptom names. Each suspect lists the
+signals that put it there.
+
+`lynx suspects --check [--sample N]` measures the ranking on the repository
+itself, the way the SZZ studies find the commit that brought a bug: for
+each sampled fix commit, `git blame` on the lines the fix removed names the
+commit that wrote them; the fix's message stands for the symptom, and that
+commit's rank among the commits of the 60 days before the fix is compared
+with its rank by recency alone. The graph is left out of the check, since
+it is today's.
+
 #### Command output, distilled
 
 `lynx distill -- <command>` runs the command and prints what an agent needs
@@ -2065,8 +2092,8 @@ layers the tools in three profiles:
 | Profile | Tools | Size of `tools/list` |
 |---|---|---|
 | `core` | search, describe_symbol, module_summary, find_usages, impact, prompt_hook, read_guard, file_context | 6.6k characters, about 1,650 tokens |
-| `standard` (default) | core + find_definition, find_similar, graph_query, repo_overview, search_diff, history, change_risk, why, recipe | 13.8k characters, about 3,450 tokens |
-| `full` | all 27, adding deep_search, find_tests_for, export_graph, health, dead_code, doc_drift, feedback and the maintenance tools | 22.1k characters, about 5,515 tokens |
+| `standard` (default) | core + find_definition, find_similar, graph_query, repo_overview, search_diff, history, change_risk, why, recipe | 14.0k characters, about 3,500 tokens |
+| `full` | all 27, adding deep_search, find_tests_for, export_graph, health, dead_code, doc_drift, feedback and the maintenance tools | 22.3k characters, about 5,560 tokens |
 
 Measured with a codebase source, graph and git enabled. Before the
 profiles existed the list weighed 30.7k characters, about 7,700 tokens.

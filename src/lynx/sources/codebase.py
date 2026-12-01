@@ -1420,6 +1420,26 @@ class CodebaseBackend(SourceBackend):
         self._before_read()
         return self._git_history().summary(target, days=days)
 
+    def suspects(self, symptom: str, days: int = 30, limit: int = 10) -> dict:
+        """The recent commits most likely to have brought a symptom
+        (lynx/suspects.py), the graph adding how few calls separate them
+        from the functions it names."""
+        self._before_read()
+        import time as _time
+        from ..suspects import load_commits, rank
+        root = self.source_config["path"]
+        commits = load_commits(root, since=_time.time() - days * 86400)
+        if self.graph is None:
+            out = rank(commits, symptom, limit=limit)
+        else:
+            try:
+                with self.graph.reading(30.0) as G:
+                    out = rank(commits, symptom, G=G, root=root, limit=limit)
+            except TimeoutError:  # a rebuild holds the graph: the rest of the signals still answer
+                out = rank(commits, symptom, limit=limit)
+        out["days"] = days
+        return out
+
     def change_risk(self, base: str | None = None) -> dict:
         """What the source's uncommitted changes (or, with `base`, its
         branch) touch and may break (lynx/change_risk.py)."""

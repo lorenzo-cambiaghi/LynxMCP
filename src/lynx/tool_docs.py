@@ -113,7 +113,8 @@ TOOL_DESCRIPTIONS = {
     ),
     "history": (
         "Before changing a file or folder: how often it changes, who wrote it, the "
-        "files that usually change with it, and its fix commits (from git)."
+        "files that usually change with it, and its fix commits (from git). With "
+        "`symptom`: the recent commits most likely to have caused it."
     ),
     "change_risk": (
         "After an edit, before you finish: the symbols you changed, the code outside "
@@ -251,6 +252,7 @@ PARAM_DESCRIPTIONS = {
 
     "history.target": "File or folder; empty for the whole source.",
     "history.days": "Window for recent churn, in days.",
+    "history.symptom": "An error, stack trace or failing test: which recent commit likely brought it.",
 
     "change_risk.base": "Branch the change left (whole branch); empty: uncommitted changes.",
 

@@ -1119,11 +1119,17 @@ def _register_combined_tools(mcp, manager, *, has_graph: bool = False):
             target: Annotated[str, Field(description=_param("history.target"))] = "",
             source: _SourceArg = None,
             days: Annotated[int, Field(description=_param("history.days"))] = 180,
+            symptom: Annotated[str, Field(description=_param("history.symptom"))] = "",
         ) -> str:
             try:
                 src = _resolve_source(
                     manager, source, predicate=_has_git, kind="git-enabled codebase source"
                 )
+                if symptom.strip():
+                    from .suspects import render
+                    # The default window of history is 180 days; for a symptom, 30.
+                    window = 30 if int(days) == 180 else max(1, min(int(days), 365))
+                    return render(manager.suspects(src, symptom, days=window))
                 out = manager.history(src, target, days=max(1, min(int(days), 3650)))
             except Exception as e:
                 return f"Error: {e}"
