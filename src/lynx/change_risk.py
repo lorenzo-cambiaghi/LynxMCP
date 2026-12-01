@@ -164,7 +164,7 @@ def _symbols_hit(nodes: list, ranges: list) -> list:
 
 
 def assess(source_path: str, G=None, history=None, base: str | None = None, *,
-           limit: int = 12, indexed_sha=None) -> dict:
+           limit: int = 12, indexed_sha=None, coverage=None) -> dict:
     """Everything the module docstring lists, for one source. `G` is the
     source's graph (None: no symbols, dependents or tests); `history` its
     GitHistory (None: no partners, bug history or size); `indexed_sha(path)`
@@ -179,6 +179,12 @@ def assess(source_path: str, G=None, history=None, base: str | None = None, *,
            "graph": G is not None, "history": history is not None}
     if not files:
         return out
+    if coverage:
+        # The changed lines a test runs, by the imported coverage report:
+        # code and tests' own lines only, a doc has no coverage.
+        from .coverage import code_ranges
+        out["coverage"] = {**coverage.changed_lines(code_ranges(files)),
+                           "report": os.path.basename(coverage.data.get("report") or "")}
     abs_of = {p: os.path.join(src, p) for p in changed}
     changed_abs = {os.path.normcase(os.path.normpath(a)) for a in abs_of.values()}
 

@@ -1286,6 +1286,34 @@ them: until they are ready it leaves those two lines out. A graph that is
 being rebuilt leaves out what comes from the graph, and any failure adds
 nothing.
 
+#### Measured coverage
+
+Lynx infers which code the tests reach from the call graph, and says it is
+an inference. When your tests write a coverage report, `lynx coverage import
+[REPORT ...]` reads it. Without a path it takes every report in Unity's
+`CodeCoverage/` folder (one for the EditMode tests, one for the PlayMode
+tests), and elsewhere the newest of `coverage.opencover.xml`,
+`coverage.cobertura.xml`, `coverage.xml`, `lcov.info`, `jacoco.xml` and
+`coverage.json`. OpenCover, Cobertura, LCOV, JaCoCo XML and coverage.py's
+JSON are told apart by their content, and several reports merge: a line ran
+when any of them ran it. A path in a report becomes a path of the source
+when it lies under the source, or when its tail names exactly one of the
+source's files (a report written on a CI machine); the files a report names
+that are not in the source are listed. A file written after a report is left
+out of that report, since its lines may have moved. The lines and their hit
+counts are kept beside the index with the hash each file had, and a file
+that changed since is left out until the next import.
+
+With a report imported, `health` and the Architecture page count the
+functions with a line the tests ran (the call graph still answers for the
+files the report does not cover, and `health` says which is which),
+`change_risk` gives the share of the
+changed lines the tests run, and the file context hook gives a file's share
+and the functions none of whose lines ran. `lynx coverage` shows what is
+imported, and `lynx coverage check [--base REF] [--min PERCENT]` checks the
+changed lines and exits 1 under the minimum, for a CI job that runs the
+tests, imports the report and checks it.
+
 #### Command output, distilled
 
 `lynx distill -- <command>` runs the command and prints what an agent needs

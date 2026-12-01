@@ -226,6 +226,13 @@ def read_lines(facts: dict) -> list:
     if rank and rank[0] <= HOTSPOT_TOP:
         out.append(f"Hotspot {rank[0]} of {rank[1]} files: {facts.get('recent_commits') or 0} commits in "
                    f"{facts.get('days') or 180} days on {facts.get('branches') or 0} branches.")
+    cov = facts.get("coverage")
+    if cov and cov.get("coverable"):
+        line = (f"Coverage report: the tests run {cov['covered']} of its {cov['coverable']} lines "
+                f"({round(100 * cov['covered'] / cov['coverable'])}%)")
+        if cov.get("untested"):
+            line += "; none of " + _names(cov["untested"], len(cov["untested"]))
+        out.append(line + ".")
     tests = facts.get("tests") or []
     if tests:
         out.append(f"Tests that call into it: {_names(tests, len(tests))}.")

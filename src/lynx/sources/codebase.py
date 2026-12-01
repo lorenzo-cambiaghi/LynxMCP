@@ -1428,7 +1428,8 @@ class CodebaseBackend(SourceBackend):
         history = self._git_history()
         G = self.graph.graph if self.graph is not None else None
         return assess(self.source_config["path"], G, history, base,
-                      indexed_sha=self.graph.indexed_sha256 if self.graph is not None else None)
+                      indexed_sha=self.graph.indexed_sha256 if self.graph is not None else None,
+                      coverage=self.coverage() or None)
 
     def health(self, target: str = "", days: int = 180, limit: int = 20) -> dict:
         """The hotspots of the source, complex and changing, and the check
@@ -1437,8 +1438,10 @@ class CodebaseBackend(SourceBackend):
         if self.graph is None:
             raise ValueError(f"source {self.name!r} has no graph: health needs the branches it counts")
         from ..health import hotspots
-        return hotspots(self.graph.graph, self.source_config["path"], self._git_history(),
-                        target=target, days=days, limit=limit)
+        G = self.graph.graph
+        reached, how = self.tested(G)
+        return hotspots(G, self.source_config["path"], self._git_history(),
+                        target=target, days=days, limit=limit, reached=reached, tests_from=how)
 
     def dead_code(self, target: str = "", include_low: bool = False, limit: int = 100) -> dict:
         """The code nothing reaches: no edge in the graph, its name written
@@ -1527,6 +1530,25 @@ class CodebaseBackend(SourceBackend):
             "lock": threading.Lock(), "index": None, "index_key": None, "index_at": 0.0,
             "rank": None, "reached": None, "ranked_at": 0.0, "job": None, "spots": {}})
 
+    def coverage(self):
+        """The coverage report imported for this source (lynx/coverage.py),
+        read again when the file changes; empty when none was."""
+        from ..coverage import Coverage, store_for
+        store = store_for(self.storage_dir)
+        try:
+            stamp = store.stat().st_mtime
+        except OSError:
+            stamp = None
+        held = self.__dict__.get("_coverage")
+        if held is None or held[1] != stamp:
+            held = self.__dict__["_coverage"] = (Coverage(store, self.source_config["path"]), stamp)
+        return held[0]
+
+    def tested(self, G) -> tuple:
+        """(function nodes the tests reach, where that comes from)."""
+        from ..coverage import tested
+        return tested(G, self.source_config["path"], self.coverage())
+
     def _git_enabled(self) -> bool:
         return bool((self.source_config.get("git_integration") or {}).get("enabled"))
 
@@ -1546,11 +1568,10 @@ class CodebaseBackend(SourceBackend):
                     from ..file_context import ranking
                     from ..health import file_metrics
                     from ..pause import wait_while_paused
-                    from ..test_reach import reached_by_tests
                     wait_while_paused("graph")
                     root = self.source_config["path"]
                     with self.graph.reading(60.0) as G:
-                        reached = reached_by_tests(G, root)
+                        reached, _how = self.tested(G)
                         metrics = file_metrics(G, root, reached) if self._git_enabled() else None
                     cache["reached"] = reached
                     if metrics is not None:
@@ -1586,6 +1607,20 @@ class CodebaseBackend(SourceBackend):
             except TimeoutError:
                 pass
             self._start_ranking()
+        cov = self.coverage()
+        lines = cov.lines(rel) if cov else None
+        if lines:
+            hit = sum(1 for h in lines.values() if h > 0)
+            facts["coverage"] = {"covered": hit, "coverable": len(lines)}
+            if self.graph is not None and cache["index"] is not None:
+                untested = []
+                for n in cache["index"].get(fc._norm(abs_path), []):
+                    d = self.graph.graph.nodes.get(n) or {}
+                    if d.get("kind") == "function":
+                        got = cov.span(rel, d.get("start_line") or 0, d.get("end_line") or 0)
+                        if got and got[1] and not got[0]:
+                            untested.append(d.get("label"))
+                facts["coverage"]["untested"] = untested
         uses = (self.engine_index(wait=False).get("scripts") or {}).get(rel)
         if uses:
             facts["engine_uses"] = uses

@@ -94,10 +94,12 @@ class Rollup:
     """The graph of one source, rolled up to files and folders. Built once
     per state of the graph and shared by every view of it."""
 
-    def __init__(self, G, root: str):
+    def __init__(self, G, root: str, reached: set | None = None):
         self.root = os.path.normpath(os.path.abspath(str(root)))
-        from ..test_reach import reached_by_tests
-        reached = reached_by_tests(G, self.root)
+        if reached is None:
+            # No measured coverage given: what the call graph says the tests reach.
+            from ..test_reach import reached_by_tests
+            reached = reached_by_tests(G, self.root)
         self.node_file: dict = {}
         self.nodes_by_file: dict = defaultdict(list)
         self.files: dict = {}

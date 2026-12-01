@@ -1202,6 +1202,78 @@ def _cmd_expand(args) -> int:
     return distill.expand(args.ref, lines=args.lines, grep=args.grep)
 
 
+def _cmd_coverage(args) -> int:
+    """`lynx coverage [status | import [REPORT] | check]`: measured coverage
+    from a report the tests wrote (lynx/coverage.py). No index is loaded."""
+    from . import coverage as cv
+    from .fs_scan import list_candidate_files
+    from .query_cli import _GitOnly, _is_codebase, resolve_backend
+
+    as_json = bool(getattr(args, "as_json", False))
+    manager = _GitOnly(_load_config_or_exit(getattr(args, "config", None)))
+    source, err = resolve_backend(manager, getattr(args, "source", None), _is_codebase, "codebase source")
+    if err:
+        print(f"error: {err}", file=sys.stderr)
+        return 2
+    b = manager.backends[source]
+    cfg = b.source_config
+    root = cfg["path"]
+    store = cv.store_for(b.storage_dir)
+    try:
+        if args.action == "import":
+            reports = args.report or cv.discover(root)
+            if not reports:
+                print("error: no coverage report found under the usual paths; give its path", file=sys.stderr)
+                return 2
+            files = list_candidate_files(root, cfg.get("supported_extensions") or (),
+                                         cfg.get("ignored_path_fragments") or (), cfg.get("ignored_globs") or ())
+            rels = [os.path.relpath(f, root).replace("\\", "/") for f in files]
+            out = cv.import_report(reports, root, rels, store)
+            what, its = (reports[0], "its") if len(reports) == 1 else \
+                (f"{len(reports)} reports ({', '.join(reports)})", "their")
+            text = (f"imported {what} ({out['format']}): {out['files_matched']} of {its} {out['files_in_report']} "
+                    f"files are in {source!r}; {out['covered']:,} of {out['lines']:,} lines run ({out['percent']}%).")
+            if out["written_after"]:
+                text += " Written after the report, left out: " + ", ".join(out["written_after"][:5]) + "."
+            if out["unmatched"]:
+                text += " Not in the source: " + ", ".join(out["unmatched"][:5])
+        elif args.action == "check":
+            out = cv.check(store, root, args.base)
+            if out["percent"] is None:
+                text = f"{out['what']}: no changed line the report knows."
+            else:
+                text = (f"{out['what']}: the tests run {out['covered']} of the {out['coverable']} changed lines "
+                        f"({out['percent']}%).")
+            if out["unknown"]:
+                text += " No coverage for: " + ", ".join(out["unknown"][:8])
+        else:
+            cov = cv.Coverage(store, root)
+            if not cov:
+                text, out = f"no coverage imported for {source!r}: `lynx coverage import [REPORT]`.", {}
+            else:
+                d = cov.data
+                out = {"report": d.get("report"), "format": d.get("format"), "files": len(d.get("files") or {}),
+                       "stale": cov.stale_files(), **cv.summary(d)}
+                text = (f"{source!r}: {d.get('report')} ({d.get('format')}), {out['files']} files, "
+                        f"{out['covered']:,} of {out['lines']:,} lines run ({out['percent']}%)")
+                if out["stale"]:
+                    text += f"; {len(out['stale'])} files changed since and are left out"
+    except (OSError, ValueError) as e:
+        if as_json:
+            _emit_json({"ok": False, "operation": "coverage", "error": str(e)})
+        else:
+            print(f"error: {e}", file=sys.stderr)
+        return 2
+    if as_json:
+        _emit_json({"ok": True, "operation": "coverage", "source": source, **out})
+    else:
+        print(text)
+    if args.action == "check" and args.min is not None and out.get("percent") is not None \
+            and out["percent"] < args.min:
+        return 1
+    return 0
+
+
 def _cmd_brief(args) -> int:
     """`lynx brief`: a short map of a codebase for the agents that work in
     it, printed, or written into CLAUDE.md / AGENTS.md between its markers
@@ -1345,6 +1417,7 @@ _DISPATCH = {
     "update": _cmd_update,
     "brief": _cmd_brief,
     "distill": _cmd_distill,
+    "coverage": _cmd_coverage,
     "expand": _cmd_expand,
 }
 

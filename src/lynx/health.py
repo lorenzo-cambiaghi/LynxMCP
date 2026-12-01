@@ -71,12 +71,12 @@ def _score(commits: int, branches: int) -> float:
 
 
 def hotspots(G, root: str, history, *, target: str = "", days: int = 180, limit: int = 20,
-             now: float | None = None) -> dict:
+             now: float | None = None, reached: set | None = None, tests_from: dict | None = None) -> dict:
     """The files of `target` (a folder of the source, '' for all) ranked by
     score, and the check of the ranking against the bug history."""
     from .test_reach import reached_by_tests
     now = now or time.time()
-    metrics = file_metrics(G, root, reached_by_tests(G, root))
+    metrics = file_metrics(G, root, reached if reached is not None else reached_by_tests(G, root))
     t = (target or "").replace("\\", "/").strip("/")
     if t and t != ".":
         metrics = {p: m for p, m in metrics.items() if p == t or p.startswith(t + "/")}
@@ -97,6 +97,7 @@ def hotspots(G, root: str, history, *, target: str = "", days: int = 180, limit:
         r["untested"] = bool(r["functions"]) and not r["tested"]
     return {"target": t or ".", "days": days, "files_scored": len(rows), "files": rows[:limit],
             "untested_hotspots": [r["path"] for r in rows[:limit] if r["untested"]],
+            "tests_from": tests_from or {"from": "graph"},
             "check": check(metrics, index, days=days, now=now)}
 
 

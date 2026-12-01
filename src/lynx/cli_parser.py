@@ -431,6 +431,23 @@ def _build_parser() -> argparse.ArgumentParser:
     sp_distill.add_argument("--hook", action="store_true",
                             help="Claude Code's PreToolUse hook on Bash (reads the hook input on stdin).")
 
+    sp_cov = sub.add_parser(
+        "coverage",
+        help="Measured test coverage from a report (OpenCover, Cobertura, LCOV, JaCoCo, coverage.py "
+             "JSON): import one, see what it covers, or check the changed lines against a minimum.",
+    )
+    sp_cov.add_argument("action", nargs="?", default="status", choices=["status", "import", "check"],
+                        help="status (default), import [REPORT], or check.")
+    sp_cov.add_argument("report", nargs="*", default=None,
+                        help="With import: the report, or several to merge; omitted, Unity's CodeCoverage "
+                             "reports or the newest under the usual paths.")
+    sp_cov.add_argument("--config", "-c", metavar="PATH")
+    sp_cov.add_argument("--source", "-s", metavar="NAME", help="Codebase source.")
+    sp_cov.add_argument("--base", metavar="REF", help="With check: the changes since REF, not the uncommitted ones.")
+    sp_cov.add_argument("--min", type=float, default=None, metavar="PERCENT",
+                        help="With check: exit 1 when the tests run fewer of the changed lines.")
+    sp_cov.add_argument("--json", action="store_true", dest="as_json")
+
     sp_expand = sub.add_parser("expand", help="Print the whole output `lynx distill` kept under REF.")
     sp_expand.add_argument("ref", help="The reference distill printed.")
     sp_expand.add_argument("--lines", metavar="A-B", default="", help="Only these lines (numbered).")

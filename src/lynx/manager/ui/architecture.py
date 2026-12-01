@@ -47,10 +47,13 @@ def _rollup(app, source: Optional[str]):
     layer = backend.graph
     cache = app.state.__dict__.setdefault("architecture", {})
 
+    # An imported coverage report counts the tests measured, not inferred.
+    coverage = backend.coverage() if hasattr(backend, "coverage") else None
+
     def key_of(G):
         # The layer's version, not the graph's size: counting the edges walks
         # every node, and fails while the watcher changes the graph.
-        return (id(G), layer.version)
+        return (id(G), layer.version, (getattr(coverage, "data", None) or {}).get("imported_at"))
 
     with _LOCK:
         # A roll-up already made serves the views without the graph, also
@@ -61,7 +64,8 @@ def _rollup(app, source: Optional[str]):
         try:
             with layer.reading(READ_WAIT) as G:
                 key = key_of(G)
-                roll = Rollup(G, backend.source_config["path"])
+                reached = backend.tested(G)[0] if coverage else None
+                roll = Rollup(G, backend.source_config["path"], reached=reached)
         except TimeoutError:
             raise HTTPException(status_code=503, detail=_BUSY)
         cache[source] = (key, roll)

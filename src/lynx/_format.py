@@ -314,9 +314,17 @@ def _format_health(source: str, d: dict) -> str:
         reach = (f"; tests reach {r['tested']} of its {r['functions']} functions" if r.get("functions") else "")
         lines.append(f"  {r['score']:>7}  {r['path']}  {r['commits']} commits, {r['branches']} branches, "
                      f"{r['fixes']} fix commits ever{worst}{reach}")
+    tf = d.get("tests_from") or {}
+    if tf.get("from") == "coverage":
+        how = (f"the coverage report {tf.get('report')} ({tf.get('format')}, {tf.get('files')} files"
+               + (f", {tf['stale']} changed since and left out" if tf.get("stale") else "")
+               + "), and the call graph for the files it does not cover")
+    else:
+        how = "the call graph, 4 calls deep: an inference, no test was run"
     if d.get("untested_hotspots"):
-        lines.append("  No test reaches any function of: " + ", ".join(d["untested_hotspots"])
-                     + " (from the call graph, 4 calls deep: an inference, no test was run).")
+        lines.append("  No test reaches any function of: " + ", ".join(d["untested_hotspots"]) + f" (from {how}).")
+    elif tf.get("from") == "coverage":
+        lines.append(f"  Tests reached: from {how}.")
     c = d.get("check") or {}
     if c.get("ok"):
         lines.append(f"  Checked on this repository: scored with the history up to {c['after']} days ago, "
@@ -387,6 +395,14 @@ def _format_change_risk(source: str, d: dict) -> str:
         for m in missing:
             lines.append(f"    {m['file']} -> {m['partner']}  ({m['together']} commits together, "
                          f"{round(m['share'] * 100)}% of its commits)")
+    cov = d.get("coverage")
+    if cov:
+        if cov.get("coverable"):
+            lines.append(f"  Changed lines the tests run: {cov['covered']} of {cov['coverable']} "
+                         f"({round(100 * cov['covered'] / cov['coverable'])}%), from {cov.get('report')}.")
+        if cov.get("unknown"):
+            lines.append("  No coverage for (not in the report, or changed after it): "
+                         + ", ".join(cov["unknown"][:8]) + (" and more" if len(cov["unknown"]) > 8 else ""))
     bugs = d.get("bug_history") or []
     if bugs:
         lines.append("  Fix commits in the files changed (by message): "
