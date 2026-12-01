@@ -198,6 +198,24 @@ Architecture page draws those links dashed in purple, and `lynx ci
 touches. `matrix` gives the references between folders at the first depth
 that splits the source.
 
+Suspects. `history(symptom="...")` and `lynx suspects "..."` take an error
+message, a stack trace (`--file`) or a failing test and rank the commits of
+the last 30 days that most likely brought it. Four signals rank them, and
+their ranks are fused, so none has to be right alone: the files and lines
+of the trace the commit changed, the functions the symptom names that the
+commit changed (git's hunk headers say which function a change sits in) or
+wrote, the symptom's words in the commit's message, paths and changed lines
+(identifiers split, a commit of docs and data alone left out), and how
+recent it is; with the graph, also how few calls separate what the commit
+changed from the functions the symptom names. Each suspect says which
+signals put it there. `lynx suspects --check` measures this on the
+repository itself: for a sample of fix commits, `git blame` on the lines a
+fix removed names the commit that wrote them, the fix's message stands for
+the symptom, and that commit's rank is compared with its rank by recency
+alone. On this repository, over 40 fixes with a median of 116 candidate
+commits each, the commit came first 23% of the time and in the top five 65%
+(MRR 0.40), against 5% and 10% (MRR 0.11) by recency.
+
 ### Changed
 
 Each thread parses with a tree-sitter parser of its own. The indexer, the
