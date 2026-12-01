@@ -266,6 +266,18 @@ A cProfile of `health` on this repository tied 49 to 72 functions in 2.6
 seconds, three quarters of its time being in the standard library and in
 native code, which the answer says.
 
+The language of the commits. A codebase source's `language` takes
+`commits` beside `code` and `comments`: the language its commit messages
+are written in. Its words for a fix join the English ones in the rule that
+tells a fix commit (for Italian: correzione, corregge, difetto,
+regressione, guasto, rotto; words that as often mean something else, such
+as "corretto", stay out). `history`, `health`, `change_risk` and the
+suspects' check read it, and `lynx ci` and `lynx suspects --check` take
+`--commit-language`. Changing it marks the fix commits again from the
+subjects the history store already keeps, with no new read of git. On a
+library whose commits are written in Italian, the fix commits among the
+last 4,000 went from 6 to 81.
+
 ### Changed
 
 Each thread parses with a tree-sitter parser of its own. The indexer, the
