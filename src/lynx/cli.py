@@ -1331,7 +1331,7 @@ _DISPATCH = {
 _QUERY_COMMANDS = (
     "deep-search", "find-definition", "find-usages", "find-tests-for",
     "find-similar", "describe-symbol", "impact", "repo-overview",
-    "module-summary", "search-diff", "history", "change-risk", "health", "dead-code", "doc-drift",
+    "module-summary", "search-diff", "history", "change-risk", "health", "dead-code", "doc-drift", "why",
 )
 _DISPATCH.update({name: _cmd_query for name in _QUERY_COMMANDS})
 

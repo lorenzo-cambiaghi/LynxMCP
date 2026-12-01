@@ -125,8 +125,22 @@ def build(source_path: str, G, *, history=None, now: float | None = None, limit:
             lines.append("")
         except Exception:  # no git history: the map alone
             pass
-    lines.append("Before editing a file, Lynx's `history` names what usually changes with it; after, "
-                 "`change_risk` names who uses what you changed, what is missing, and the tests to run.")
+    try:
+        from .decisions import assess, read_decisions
+        recs = [d for d in assess(read_decisions(source_path), source_path, history=history, now=now)
+                if d.state in ("in force", "needs review")]
+    except Exception:  # no decision is worth failing the brief over
+        recs = []
+    if recs:
+        recs.sort(key=lambda d: (not d.pinned, d.kind != "file", d.id))
+        lines.append("Decisions in force (pinned first; `why` gives the others and their reasons):")
+        for d in recs[:8]:
+            where = d.path if d.kind == "file" else f"{d.path}:{d.line}"
+            lines.append(f"- {d.title} (`{where}`{', pinned' if d.pinned else ''})")
+        lines.append("")
+    lines.append("Before editing a file, Lynx's `history` names what usually changes with it and `why` the "
+                 "decisions that govern it; after, `change_risk` names who uses what you changed, what is "
+                 "missing, and the tests to run.")
     lines.append(END)
     return "\n".join(lines) + "\n"
 

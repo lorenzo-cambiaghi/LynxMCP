@@ -231,6 +231,8 @@ def read_lines(facts: dict) -> list:
         out.append(f"Tests that call into it: {_names(tests, len(tests))}.")
     elif facts.get("reached") is False and facts.get("functions"):
         out.append("No test reaches its functions through calls (read from the graph, no test was run).")
+    if facts.get("decisions"):
+        out.append("Decisions that govern it: " + "; ".join(facts["decisions"]) + ".")
     if (facts.get("authors") or 0) >= 2 and facts.get("bus_factor") == 1:
         out.append(f"One of its {facts['authors']} authors wrote most of it.")
     return out
@@ -241,6 +243,8 @@ def edit_lines(facts: dict, edited: set, symbols: list, now: float) -> list:
     it and this session has not touched, and the fixes that went to the code
     just edited (or recent ones to the file)."""
     out = []
+    if facts.get("decisions"):
+        out.append("Before changing it, the decisions that govern it: " + "; ".join(facts["decisions"]) + ".")
     partners = _partners(facts, leave_out=edited)
     if partners:
         out.append("Commits that change this file usually change " + _partner_text(partners)

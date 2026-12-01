@@ -831,3 +831,60 @@ def _format_similar_results(results: list, root=None) -> str:
                 snippet += "..."
             lines.append(f"      {snippet}")
     return "\n".join(lines)
+
+
+def _decision_line(d: dict) -> str:
+    where = d["id"] if d.get("kind") == "file" else f"{d['path']}:{d['line']}"
+    bits = [d.get("status") or "?"]
+    if d.get("date"):
+        bits.append(d["date"])
+    if d.get("pinned"):
+        bits.append("pinned")
+    if d.get("state") and d["state"] != "in force":
+        extra = ""
+        if d["state"] == "needs review":
+            extra = f": {d.get('commits_since')} commits to its code since"
+        elif d["state"] == "stale":
+            extra = ": " + ", ".join(d.get("missing") or []) + " gone"
+        elif d["state"] == "background" and not d.get("committed", True):
+            extra = ": not committed yet"
+        bits.append(d["state"] + extra)
+    line = f"  {where}  {d.get('title')}  ({', '.join(bits)})"
+    if d.get("kind") == "file":
+        line += f"\n      {d['path']}"
+    text = d.get("text") or ""
+    if text and text != d.get("title"):
+        line += f"\n      {text[:220]}{'...' if len(text) > 220 else ''}"
+    return line
+
+
+def _format_why(source: str, d: dict) -> str:
+    """Render a `why` answer: the decisions the repository records about a
+    target, or the state of them all."""
+    counts = d.get("counts") or {}
+    if d.get("mode") == "overview":
+        if not d.get("total"):
+            where = ", ".join(d.get("folders") or []) or "docs/decisions (none yet)"
+            return (f"decisions of {source!r}: none recorded. Lynx reads decision files (NNNN-title.md in {where}) "
+                    f"and WHY: / DECISION: comments; `lynx decisions --add` writes one.")
+        tally = ", ".join(f"{n} {k}" for k, n in sorted(counts.items(), key=lambda kv: -kv[1]))
+        lines = [f"decisions of {source!r}: {d['total']} ({tally})."]
+        for key, label in (("in_force", "In force, pinned first:"),
+                           ("needs_review", "Need review: their code changed in many commits since:"),
+                           ("stale", "Stale: a path they govern is gone:")):
+            if d.get(key):
+                lines.append(label)
+                lines += [_decision_line(x) for x in d[key]]
+        return "\n".join(lines)
+    what = {"path": "governing", "symbol": "about", "words": "matching"}.get(d.get("mode"), "about")
+    found = d.get("decisions") or []
+    head = f"decisions {what} {d.get('target')!r} in {source!r}"
+    if d.get("places"):
+        head += f" (defined at {', '.join(d['places'][:3])})"
+    if not found and not d.get("retired"):
+        return f"{head}: none."
+    lines = [f"{head}:"] + [_decision_line(x) for x in found]
+    if d.get("retired"):
+        lines.append("Retired (superseded, deprecated or rejected):")
+        lines += [_decision_line(x) for x in d["retired"]]
+    return "\n".join(lines)

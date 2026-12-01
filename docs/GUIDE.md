@@ -138,6 +138,7 @@ layer enabled for the source.
 | `change_risk(base?)` | What the uncommitted changes, or with `base` a whole branch, touch and may break: changed symbols, outside code that uses them, usual partners left out, tests that reach them, bug history and size. (needs `git_integration`; the graph adds symbols, dependents and tests) |
 | `health(target?, days?)` | The hotspots of a source or folder: code files ranked by commits in `days` times the square root of one plus their branches, with each file's most branched and longest function and how many of its functions a test reaches (any function in a test file, through calls, up to four calls deep: read from the graph, not run), the hotspots no test reaches, and how that ranking did on this repository: scored with the history up to 90 days ago, how many of its top 20 had a fix commit since, against all files. (full profile; needs `git_integration` and the graph) |
 | `doc_drift(target?, include_possible?)` | The Markdown and reStructuredText of a source, outside fenced code, checked against its files: a link `[text](path)` to a file that does not exist (certain); a path in backticks with a `/` and a code, doc or config extension that matches no file from the doc's folder, the root, or as the end of a file's path (likely); and with `include_possible`, a name that reads as code (`Foo.bar()`, `snake_case`, `CamelCase`) written in no code file (possible). Web links, anchors, placeholders, paths from `/`, links out of the source and the history docs (CHANGELOG, HISTORY, NEWS, RELEASE_NOTES) are not checked. (full profile) |
+| `why(target?)` | The decisions the repository records, and what each governs. It reads two kinds: decision files, Markdown named `NNNN-title.md` in a decisions folder (`docs/decisions`, `docs/adr`, `doc/adr` and the like), with a `Status:` line or section, a `Date:`, a `Scope:` or front matter, and a `## Decision` section; and comments that start with `WHY:` or `DECISION:` in any language, with the comment lines that follow. A decision file governs the paths its scope names and the source paths it writes in backticks or links to; a comment governs its file and the function it sits in. A target that is a file or folder gets the decisions that govern it, a symbol gets the comments inside it and the decisions of its file or naming it, other words the decisions that share them. With no target: what is in force (pinned first), what needs review (its code changed in 10 commits or more since its date) and what is stale (a path it governs is gone). A decision is in force when it is accepted and committed; a proposed or uncommitted one is background, a superseded, deprecated or rejected one retired. `lynx why --add TITLE --decision TEXT --scope PATH` writes a new decision file, and `lynx why --check` fails when one is stale or needs review. No model is called. |
 | `dead_code(target?, include_low?)` | Functions, methods and types nothing reaches. Two tests, both needed: no `calls`, `uses_type` or `inherits` edge comes to it in the graph, and its name is written once in every file of the source (code, Markdown, JSON, YAML, XML, csproj, XAML and the like), in its own declaration. A name a framework calls by convention is written in many files, an override shares its base's name, a handler named in XAML or a type named in JSON is written there: none of those is reported. Tiers: high, private by convention (a leading underscore or `private`); medium, public (another project may use it); low, listed only with `include_low`: a decorator or attribute on it, `override` or `partial`, a method of a type with a base the graph could not resolve, or a name that is another's with a short prefix (`IsModeBrush` beside `ModeBrush`). Constructors, `main`, dunders and the names the C# compiler binds (`GetEnumerator`, `Dispose`, `AppendLiteral`, `PrintMembers`...) are never reported, nor are tests, docs and data. A file is listed when every symbol in it is and no file imports it. (full profile; needs the graph) |
 
 Every one of these is also a command: replace the underscores with hyphens
@@ -158,9 +159,9 @@ map of the source: the build and test commands of its root manifests, its
 languages, its top-level parts from the foundations up (and the parts of
 the one holding half the code or more) with the parts each uses most and
 the hubs, its cycles with their lightest links, and, with git, its hotspots
-and the parts that change together while their code has no link. What is
-outside the markers stays as it was; the next `--write` replaces what is
-inside.
+and the parts that change together while their code has no link, and the
+decisions in force, pinned first. What is outside the markers stays as it
+was; the next `--write` replaces what is inside.
 
 `export_graph` draws the call graph, so, like `graph_query`, it is
 registered only when the graph layer is on. It is also the one tool here
@@ -1248,8 +1249,8 @@ functions of a fix are read from the file as that commit left it, so code
 added above them since does not move them. The first edit of a file adds
 the files that usually change with it and that the session has not edited
 yet, which is often the rest of a complete change, and the fixes that went
-to the code just edited. After that the file costs a lookup and adds
-nothing.
+to the code just edited. Both name the decisions that govern the file
+(see `why`). After that the file costs a lookup and adds nothing.
 
 Sessions also hear about each other. Each read and edit goes to a small log
 in the source's storage folder, shared by every Lynx process that serves the
@@ -1799,8 +1800,8 @@ layers the tools in three profiles:
 | Profile | Tools | Size of `tools/list` |
 |---|---|---|
 | `core` | search, describe_symbol, module_summary, find_usages, impact, prompt_hook, read_guard, file_context | 6.6k characters, about 1,650 tokens |
-| `standard` (default) | core + find_definition, find_similar, graph_query, repo_overview, search_diff, history, change_risk | 12.4k characters, about 3,100 tokens |
-| `full` | all 25, adding deep_search, find_tests_for, export_graph, health, dead_code, doc_drift, feedback and the maintenance tools | 20.2k characters, about 5,050 tokens |
+| `standard` (default) | core + find_definition, find_similar, graph_query, repo_overview, search_diff, history, change_risk, why | 13.1k characters, about 3,270 tokens |
+| `full` | all 26, adding deep_search, find_tests_for, export_graph, health, dead_code, doc_drift, feedback and the maintenance tools | 20.9k characters, about 5,220 tokens |
 
 Measured with a codebase source, graph and git enabled. Before the
 profiles existed the list weighed 30.7k characters, about 7,700 tokens.

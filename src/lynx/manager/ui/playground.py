@@ -32,6 +32,7 @@ from ..._format import (
     _format_impact,
     _format_module_summary,
     _format_repo_overview,
+    _format_why,
 )
 
 
@@ -472,6 +473,12 @@ def _register_playground_routes(app) -> None:
         return _tool_text(
             lambda: _format_doc_drift(source, mgr.doc_drift(source, target, include_possible=bool(include_possible))),
         )
+
+    @app.post("/api/playground/why")
+    def pg_why(source: str = Form(...), target: str = Form("")):
+        mgr, err = _mgr_or_err()
+        if err: return err
+        return _tool_text(lambda: _format_why(source, mgr.why(source, target)))
 
     @app.post("/api/playground/repo_overview")
     def pg_repo_overview(source: str = Form(...)):

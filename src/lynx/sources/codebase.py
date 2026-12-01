@@ -1529,6 +1529,11 @@ class CodebaseBackend(SourceBackend):
             except TimeoutError:
                 pass
             self._start_ranking()
+        try:
+            from ..decisions import for_file, line_for
+            facts["decisions"] = [line_for(d) for d in for_file(self.decisions(), rel)][:3]
+        except Exception as e:
+            print(f"[context] {self.name}: no decisions ({e})", file=sys.stderr)
         if self._git_enabled():
             h = self._git_history()
             if not h.is_ready():
@@ -1598,6 +1603,37 @@ class CodebaseBackend(SourceBackend):
                 job.start()
         job.join(self._SPOTS_WAIT if wait is None else wait)
         return spots.get(key)
+
+    # Decisions are read again at most this often (lynx/decisions.py): a few
+    # files and one `git grep`, but the hook asks on every first read.
+    _DECISIONS_TTL = 30.0
+
+    def decisions(self) -> list:
+        """The decisions the source records, with their state."""
+        cache = self.__dict__.setdefault("_decisions", {"at": 0.0, "list": None})
+        if cache["list"] is None or time.time() - cache["at"] > self._DECISIONS_TTL:
+            from ..decisions import assess, read_decisions
+            root = self.source_config["path"]
+            history = self._git_history() if self._git_enabled() else None
+            if history is not None and not history.is_ready():
+                history = None  # no first read of a long history here: the hook asks
+            cache["list"] = assess(read_decisions(root), root, history=history)
+            cache["at"] = time.time()
+        return cache["list"]
+
+    def why(self, target: str = "") -> dict:
+        """The decisions about a file, folder, symbol or words, or the state
+        of them all (lynx/decisions.py)."""
+        self._before_read()
+        from ..decisions import why
+        root = self.source_config["path"]
+        if self.graph is not None and target:
+            try:
+                with self.graph.reading(10.0) as G:
+                    return why(root, target, G=G, decisions=self.decisions())
+            except TimeoutError:
+                pass
+        return why(root, target, decisions=self.decisions())
 
     def edited_symbols(self, rel: str, new_string: str) -> list:
         """The functions of a source file that now hold the text an edit

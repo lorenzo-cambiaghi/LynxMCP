@@ -613,6 +613,10 @@ class SourceManager:
         """The docs of a codebase source that name what its code no longer has."""
         return self._require_codebase(source).doc_drift(target, include_possible=include_possible, limit=limit)
 
+    def why(self, source: str, target: str = "") -> dict:
+        """The decisions a codebase source records about a target."""
+        return self._require_codebase(source).why(target)
+
     def dead_code(self, source: str, target: str = "", include_low: bool = False, limit: int = 100) -> dict:
         """The code nothing reaches in a codebase source."""
         return self._require_codebase(source).dead_code(target, include_low=include_low, limit=limit)

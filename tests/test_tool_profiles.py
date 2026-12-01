@@ -85,7 +85,7 @@ def test_profiles_nest_and_full_is_everything():
     core, standard, full = (set(tp.PROFILES[p]) for p in ("core", "standard", "full"))
     assert core < standard < full
     assert full == set(tp.ALL_TOOLS)
-    assert (len(core), len(standard), len(full)) == (8, 15, 25)
+    assert (len(core), len(standard), len(full)) == (8, 16, 26)
     # The answer to "is this a duplicate?" belongs where agents can reach it.
     assert "find_similar" in standard
     assert tp.DEFAULT_PROFILE == "standard"
@@ -143,17 +143,17 @@ def test_unknown_registered_names_are_never_hidden():
 def test_apply_tool_profile_prunes_the_registered_tools():
     mgr = _Manager({"demo": _Backend()})
     mcp = _register_all(mgr)
-    assert len(mcp._tool_manager._tools) == 25
+    assert len(mcp._tool_manager._tools) == 26
     kept, dropped = apply_tool_profile(mcp, "core")
     assert set(mcp._tool_manager._tools) == set(kept) == set(tp.CORE_TOOLS)
-    assert len(dropped) == 17
+    assert len(dropped) == 18
 
 
 def test_instructions_and_guide_name_only_the_tools_the_client_has():
     mgr = _Manager({"demo": _Backend()})
     core = list(tp.CORE_TOOLS)
     text = _build_instructions(mgr, core, "core")
-    assert "Tool profile 'core' (8 of 25 tools" in text
+    assert "Tool profile 'core' (8 of 26 tools" in text
     # A tool the client cannot call is not named at all.
     assert "deep_search" not in text and "find_definition" not in text
     assert "find_usages" in text and "describe_symbol" in text
@@ -254,7 +254,11 @@ def test_config_tools_block(tmp_path):
 # Read and the edit tools calls: a file's users, history, fixes, tests and
 # other sessions' edits next to the file (6,618 / 12,431 / 20,233 measured);
 # deferred by Claude Code, so there it costs its name only.
-_WIRE_BUDGET = {"core": 6_650, "standard": 12_450, "full": 20_300}
+# 2026-12-01, later: why in standard, the decisions the repository records
+# (decision files, WHY: and DECISION: comments) that govern a file, folder or
+# symbol: what an agent should know before changing code a team chose
+# (13,084 / 20,886 measured).
+_WIRE_BUDGET = {"core": 6_650, "standard": 13_100, "full": 20_900}
 _MAX_DESCRIPTION = 450
 
 

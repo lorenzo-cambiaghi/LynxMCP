@@ -139,7 +139,7 @@ def test_names_map_onto_the_mcp_tools():
     mcp_names = {
         "deep_search", "find_definition", "find_usages", "find_tests_for",
         "find_similar", "describe_symbol", "impact", "repo_overview",
-        "module_summary", "search_diff", "history", "change_risk", "health", "dead_code", "doc_drift",
+        "module_summary", "search_diff", "history", "change_risk", "health", "dead_code", "doc_drift", "why",
     }
     assert {c.replace("-", "_") for c in COMMANDS} == mcp_names
 

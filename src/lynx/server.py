@@ -185,6 +185,7 @@ from ._format import (
     _format_health,
     _format_dead_code,
     _format_doc_drift,
+    _format_why,
 )
 
 
@@ -1044,6 +1045,23 @@ def _register_combined_tools(mcp, manager, *, has_graph: bool = False):
             except Exception as e:
                 return f"Error: {e}"
             return _format_doc_drift(src, out)
+
+    # why reads the source's decision files and comments; git and the graph
+    # add to it when there.
+    if any(_is_codebase(b) for b in manager.backends.values()):
+        _desc_why = _tool_desc("why")
+
+        @mcp.tool(name="why", description=_desc_why, annotations=_ANN_READ)
+        def _why(
+            target: Annotated[str, Field(description=_param("why.target"))] = "",
+            source: _SourceArg = None,
+        ) -> str:
+            try:
+                src = _resolve_source(manager, source, predicate=_is_codebase, kind="codebase source")
+                out = manager.why(src, target)
+            except Exception as e:
+                return f"Error: {e}"
+            return _format_why(src, out)
 
     # dead_code reads the graph and the source's files; no git.
     def _has_graph(backend):

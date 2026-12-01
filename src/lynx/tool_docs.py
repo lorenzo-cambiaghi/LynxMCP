@@ -125,6 +125,11 @@ TOOL_DESCRIPTIONS = {
         "(certain), paths that match no file (likely), code names no code file "
         "writes (possible, with include_possible)."
     ),
+    "why": (
+        "Why the code is shaped this way: decisions the repository records (files like "
+        "docs/decisions/0003-x.md, WHY: and DECISION: comments) governing a file, folder or "
+        "symbol, or matching words. Empty: what is in force, needs review or is stale."
+    ),
     "dead_code": (
         "Functions, methods and types nothing reaches: no call, type use or base in "
         "the graph, and the name written nowhere else in the source, docs and config "
@@ -243,6 +248,7 @@ PARAM_DESCRIPTIONS = {
 
     "doc_drift.target": "Folder of docs to check; empty for the whole source.",
     "doc_drift.include_possible": "Also list code names no code file writes.",
+    "why.target": "File, folder, symbol or words; empty for all decisions.",
 
     "dead_code.target": "Folder to search; empty for the whole source.",
     "dead_code.include_low": "Also list what a framework or a convention may call.",

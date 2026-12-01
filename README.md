@@ -169,7 +169,7 @@ Single-shot retrieval quality on three public codebases in three languages, usin
 **Key takeaways:**
 - **Behavioural queries (Django, Json.NET):** Lynx puts the right file first far more often (**70% vs 45%** on Django, **67% vs 33%** on Json.NET) because it matches intent, not just literal tokens.
 - **Exact-name queries (Guava):** when class names like `BloomFilter` or `RateLimiter` already match the question's wording, keyword grep edges ahead, and the two work best side by side.
-- **Compact context:** `search(outline=true)` returns signatures and first doc lines instead of full bodies (**2.4× smaller**, [measured](docs/OUTLINE.md)), and three tool profiles keep schema overhead bounded (`core`: 6.6k chars, `standard`: 12.4k, `full`: 20.2k).
+- **Compact context:** `search(outline=true)` returns signatures and first doc lines instead of full bodies (**2.4× smaller**, [measured](docs/OUTLINE.md)), and three tool profiles keep schema overhead bounded (`core`: 6.6k chars, `standard`: 13.1k, `full`: 20.9k).
 
 <details>
 <summary><b>Commands to reproduce all three benchmarks</b></summary>
@@ -237,13 +237,13 @@ The tool surface is fixed regardless of how many sources you configure, split in
 | Profile | Tools | Schema size |
 |---|---|---|
 | `core` (8) | `search`, `describe_symbol`, `module_summary`, `find_usages`, `impact`, plus the three hook tools (`prompt_hook`, `read_guard`, `file_context`) | ~1,650 tokens |
-| `standard` (15, default) | `core` + `find_definition`, `find_similar`, `graph_query`, `repo_overview`, `search_diff`, `history`, `change_risk` | ~3,100 tokens |
-| `full` (25) | `standard` + `deep_search`, `find_tests_for`, `export_graph`, `health`, `dead_code`, `doc_drift`, `feedback`, `list_sources`, `get_rag_status`, `update_source_index` | ~5,050 tokens |
+| `standard` (16, default) | `core` + `find_definition`, `find_similar`, `graph_query`, `repo_overview`, `search_diff`, `history`, `change_risk`, `why` | ~3,270 tokens |
+| `full` (26) | `standard` + `deep_search`, `find_tests_for`, `export_graph`, `health`, `dead_code`, `doc_drift`, `feedback`, `list_sources`, `get_rag_status`, `update_source_index` | ~5,220 tokens |
 
 Select a profile with `--profile core|standard|full`, `LYNX_TOOL_PROFILE`, or `tools.profile` / `tools.include` in `config.json`. Every tool is also a CLI subcommand (`lynx search ...`, `lynx find-definition ApplyDamage`, `lynx impact ApplyDamage`, `lynx graph query --op callers --symbol ApplyDamage`) with `--json` for scripts.
 
 <details>
-<summary><b>All 25 tools and what each answers</b></summary>
+<summary><b>All 26 tools and what each answers</b></summary>
 
 | Tool | Profile | What it answers |
 |---|---|---|
@@ -261,6 +261,7 @@ Select a profile with `--profile core|standard|full`, `LYNX_TOOL_PROFILE`, or `t
 | `repo_overview()` | standard | Languages, frameworks, entry points and build/test/run commands. |
 | `search_diff(query, base?)` | standard | Search scoped to files changed against a base branch, useful for code review. |
 | `history(target?, days?)` | standard | From git, before an edit: how often a file or folder changes, who wrote it, the files that usually change in the same commits, and its fix commits. |
+| `why(target?)` | standard | Why the code is shaped this way: the decisions the repository records, as decision files (`docs/decisions/0003-x.md` and the like) and `WHY:` / `DECISION:` comments, that govern a file, folder or symbol or match some words; with no target, what is in force, what needs review because its code changed a lot since, and what is stale. `lynx why --add` records one as a file, reviewed in the next commit. |
 | `change_risk(base?)` | standard | After an edit: the symbols the uncommitted changes (or a branch) touch, the code outside the change that uses them, files that usually change with them and are missing, the tests that reach them, and the change's size against recent commits. |
 | `health(target?, days?)` | full | Hotspots, code both complex and changing (commits x the square root of 1 + its branches), with how the ranking held up against the repository's own fix commits and which hotspots no test reaches. |
 | `doc_drift(target?, include_possible?)` | full | Docs that name what the code no longer has: links to missing files, paths that match no file and, on request, code names no code file writes. |

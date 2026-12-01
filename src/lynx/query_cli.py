@@ -43,6 +43,7 @@ from ._format import (
     _format_history,
     _format_search_diff,
     _format_similar_results,
+    _format_why,
     _format_test_results,
     _format_usage_results,
 )
@@ -405,6 +406,15 @@ class _GitOnly:
         b = self.backends[source]
         return GitHistory(b.source_config["path"], store_for(b.storage_dir)).summary(target, days=days)
 
+    def why(self, source, target=""):
+        from .decisions import why
+        from .history import GitHistory, store_for
+        b = self.backends[source]
+        cfg = b.source_config
+        git = (cfg.get("git_integration") or {}).get("enabled")
+        history = GitHistory(cfg["path"], store_for(b.storage_dir)) if git else None
+        return why(cfg["path"], target, history=history, G=self._graph(source) if target else None)
+
     def _graph(self, source):
         b = self.backends[source]
         cfg = b.source_config
@@ -535,6 +545,42 @@ def _cmd_doc_drift(args, build_manager, muted) -> int:
     return _deliver(ctx, "doc_drift", _format_doc_drift(source, data), data)
 
 
+def _cmd_why(args, build_manager, muted) -> int:
+    from .cli import _emit_json, _load_config_or_exit
+
+    as_json = bool(getattr(args, "as_json", False))
+    with muted(as_json):
+        manager = _GitOnly(_load_config_or_exit(getattr(args, "config", None)))
+    source, err = resolve_backend(manager, getattr(args, "source", None), _is_codebase, "codebase source")
+    if err:
+        if as_json:
+            _emit_json({"ok": False, "operation": "why", "source": None, "error": err})
+        else:
+            print(f"error: {err}", file=sys.stderr)
+        return 2
+    ctx = _Ctx(manager, source, as_json)
+    if getattr(args, "add", None) is not None:
+        from .decisions import add
+        try:
+            rel = add(manager.backends[source].source_config["path"], title=args.add,
+                      decision=args.decision or "", context=args.context or "",
+                      alternatives=args.alternative or [], consequences=args.consequence or [],
+                      scope=args.scope or [], status=args.status, folder=args.folder)
+        except (ValueError, OSError) as e:
+            return _failed(ctx, "why", e)
+        return _deliver(ctx, "why", f"wrote {rel}. It is background until it is committed: commit it "
+                                          f"with the change it explains.", {"added": rel})
+    try:
+        data = manager.why(source, args.target)
+    except Exception as e:
+        return _failed(ctx, "why", e)
+    rc = _deliver(ctx, "why", _format_why(source, data), data)
+    counts = data.get("counts") or {}
+    if getattr(args, "check", False) and rc == 0 and (counts.get("stale") or counts.get("needs review")):
+        return 1
+    return rc
+
+
 def _cmd_health(args, build_manager, muted) -> int:
     from .cli import _emit_json, _load_config_or_exit
 
@@ -574,6 +620,7 @@ _DISPATCH = {
     "health": _cmd_health,
     "dead-code": _cmd_dead_code,
     "doc-drift": _cmd_doc_drift,
+    "why": _cmd_why,
 }
 
 # The commands this module serves, for `cli.py` to route on without

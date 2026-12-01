@@ -253,6 +253,38 @@ def _add_query_parsers(sub) -> None:
                           help="Also list code names no code file writes (possible).")
     sp_drift.add_argument("--limit", type=int, default=200, help="How many references to list (default 200).")
 
+    _add_why(sub, _common)
+
+
+def _add_why(sub, _common) -> None:
+    sp_why = sub.add_parser(
+        "why",
+        help="The decisions the repository records (decision files such as "
+             "docs/decisions/0003-x.md, WHY: and DECISION: comments): which govern a "
+             "file, folder or symbol, which need review, which are stale. --add records one.",
+    )
+    sp_why.add_argument("target", nargs="?", default="", metavar="TARGET",
+                        help="File, folder, symbol or words; omit for all of them.")
+    _common(sp_why, source_help="Codebase source.")
+    sp_why.add_argument("--check", action="store_true",
+                        help="Exit 1 when a decision is stale or needs review (for CI).")
+    sp_why.add_argument("--add", metavar="TITLE",
+                        help="Record a decision as a new file in the decisions folder.")
+    sp_why.add_argument("--decision", metavar="TEXT", help="With --add: the decision itself.")
+    sp_why.add_argument("--context", metavar="TEXT", help="With --add: why it was needed.")
+    sp_why.add_argument("--alternative", metavar="TEXT", action="append",
+                        help="With --add: an option not taken (repeatable).")
+    sp_why.add_argument("--consequence", metavar="TEXT", action="append",
+                        help="With --add: a cost accepted (repeatable).")
+    sp_why.add_argument("--scope", metavar="PATH", action="append",
+                        help="With --add: a file, folder or symbol it governs (repeatable).")
+    sp_why.add_argument("--status", default="accepted",
+                        choices=["accepted", "proposed", "superseded", "deprecated", "rejected", "draft"],
+                        help="With --add: its status (default accepted).")
+    sp_why.add_argument("--folder", metavar="DIR",
+                        help="With --add: the decisions folder (default: the one the source has, "
+                             "else docs/decisions).")
+
 
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(

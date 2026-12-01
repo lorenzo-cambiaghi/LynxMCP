@@ -45,6 +45,7 @@ ALL_TOOLS: Tuple[str, ...] = (
     "health",
     "dead_code",
     "doc_drift",
+    "why",
     "feedback",
     "list_sources",
     "get_rag_status",
@@ -85,6 +86,9 @@ STANDARD_TOOLS: Tuple[str, ...] = CORE_TOOLS + (
     # The same after the edit: who leans on what changed, what is missing,
     # which tests reach it.
     "change_risk",
+    # Why the code is shaped this way, from the decisions the repository
+    # records: what an agent should know before it changes code a team chose.
+    "why",
 )
 
 # Tools a client should load with the session instead of deferring them
@@ -112,7 +116,7 @@ DEFAULT_PROFILE = "standard"
 _NEEDS_CODEBASE = frozenset({
     "find_definition", "find_usages", "find_tests_for", "find_similar",
     "describe_symbol", "impact", "repo_overview", "module_summary",
-    "export_graph", "search_diff", "history", "change_risk", "health", "dead_code", "doc_drift",
+    "export_graph", "search_diff", "history", "change_risk", "health", "dead_code", "doc_drift", "why",
 })
 _NEEDS_GRAPH = frozenset({"graph_query", "export_graph", "health", "dead_code"})
 _NEEDS_GIT = frozenset({"search_diff", "history", "change_risk", "health"})
