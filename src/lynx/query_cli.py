@@ -480,7 +480,13 @@ class _GitOnly:
         return report(lambda: contextlib.nullcontext(G), root, GitHistory(root, store_for(b.storage_dir)),
                       Store(b.storage_dir), target=target, days=days, limit=limit, view=view, mark=mark,
                       tested=lambda g: tested(g, root, cov),
-                      dead_code=lambda t: self.dead_code(source, t, limit=500))
+                      dead_code=lambda t: self.dead_code(source, t, limit=500),
+                      runtime=_runtime_load(b.storage_dir))
+
+
+def _runtime_load(storage_dir):
+    from .runtime import load, store_for
+    return load(store_for(storage_dir))
 
 
 def _cmd_history(args, build_manager, muted) -> int:

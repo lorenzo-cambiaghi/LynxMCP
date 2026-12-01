@@ -1477,7 +1477,22 @@ class CodebaseBackend(SourceBackend):
         from ..health import report
         return report(lambda: self.graph.reading(60.0), self.source_config["path"], self._git_history(),
                       Store(self.storage_dir), target=target, days=days, limit=limit, view=view, mark=mark,
-                      tested=self.tested, dead_code=lambda t: self.dead_code(t, limit=500))
+                      tested=self.tested, dead_code=lambda t: self.dead_code(t, limit=500),
+                      runtime=self.runtime_data())
+
+    def runtime_data(self):
+        """The profiles and timings imported for this source (lynx/runtime.py),
+        read again when the file changes; None when none were."""
+        from ..runtime import load, store_for
+        store = store_for(self.storage_dir)
+        try:
+            stamp = store.stat().st_mtime
+        except OSError:
+            return None
+        held = self.__dict__.get("_runtime")
+        if held is None or held[1] != stamp:
+            held = self.__dict__["_runtime"] = (load(store), stamp)
+        return held[0]
 
     def dead_code(self, target: str = "", include_low: bool = False, limit: int = 100) -> dict:
         """The code nothing reaches: no edge in the graph, its name written

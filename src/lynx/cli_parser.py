@@ -438,6 +438,18 @@ def _build_parser() -> argparse.ArgumentParser:
     sp_distill.add_argument("--hook", action="store_true",
                             help="Claude Code's PreToolUse hook on Bash (reads the hook input on stdin).")
 
+    sp_rt = sub.add_parser(
+        "runtime",
+        help="Runtime evidence tied to the graph's functions: profiles (speedscope, collapsed stacks, V8 "
+             ".cpuprofile, pstats) and timings (JUnit XML, BenchmarkDotNet); health then shows where the time "
+             "goes and ranks the findings in hot code first.",
+    )
+    sp_rt.add_argument("action", nargs="?", default="status", choices=["status", "import", "clear"])
+    sp_rt.add_argument("files", nargs="*", help="With import: the profiles and reports.")
+    sp_rt.add_argument("--config", "-c", metavar="PATH")
+    sp_rt.add_argument("--source", "-s", metavar="NAME", help="Codebase source with the graph.")
+    sp_rt.add_argument("--json", action="store_true", dest="as_json")
+
     sp_wiki = sub.add_parser(
         "wiki",
         help="A wiki built from the code: the page of a folder or a file (what it is for, its public "

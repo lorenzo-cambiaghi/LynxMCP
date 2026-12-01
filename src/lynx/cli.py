@@ -1202,6 +1202,62 @@ def _cmd_expand(args) -> int:
     return distill.expand(args.ref, lines=args.lines, grep=args.grep)
 
 
+def _cmd_runtime(args) -> int:
+    """`lynx runtime [status | import FILE... | clear]`: profiles and timings
+    tied to the graph's functions (lynx/runtime.py)."""
+    from . import runtime as rt
+    from .query_cli import _GitOnly, _is_codebase, resolve_backend
+
+    as_json = bool(getattr(args, "as_json", False))
+    manager = _GitOnly(_load_config_or_exit(getattr(args, "config", None)))
+    source, err = resolve_backend(manager, getattr(args, "source", None), _is_codebase, "codebase source")
+    if err:
+        print(f"error: {err}", file=sys.stderr)
+        return 2
+    b = manager.backends[source]
+    store = rt.store_for(b.storage_dir)
+    try:
+        if args.action == "import":
+            if not args.files:
+                print("error: give the profiles or timing reports to import", file=sys.stderr)
+                return 2
+            G = manager._graph(source)
+            if G is None:
+                print(f"error: source {source!r} has no graph on disk: a profile is tied to its functions",
+                      file=sys.stderr)
+                return 2
+            out = rt.import_reports(args.files, G, b.source_config["path"], store)
+        elif args.action == "clear":
+            store.unlink(missing_ok=True)
+            out = {}
+        else:
+            out = rt.summary(rt.load(store))
+    except (OSError, ValueError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
+    if as_json:
+        _emit_json({"ok": True, "operation": "runtime", "source": source, **out})
+        return 0
+    if args.action == "clear":
+        print(f"runtime evidence of {source!r} cleared.")
+    elif not out:
+        print(f"no runtime evidence for {source!r}: `lynx runtime import PROFILE...` (speedscope, collapsed stacks, "
+              ".cpuprofile, pstats, JUnit XML, BenchmarkDotNet).")
+    else:
+        print(f"runtime evidence of {source!r} ({'/'.join(out.get('formats') or [])}, {out['unit']}): "
+              f"{out['functions']} functions tied"
+              + (f", {round(out['untied_share'] * 100)}% of the self time not tied to a function of the source"
+                 if out.get("untied_share") else "") + ".")
+        for h in out["hot"]:
+            print(f"  {round(h['share'] * 100, 1):>5}%  {h['function']}  ({h['file']}; self {h['self']}, "
+                  f"total {h['total']})")
+        for t in out.get("slow_tests") or ():
+            print(f"  test {t['test']}: {t['seconds']} s")
+        for x in out.get("benchmarks") or ():
+            print(f"  benchmark {x['benchmark']}: {round(x['mean_ns'] / 1000, 2)} us")
+    return 0
+
+
 def _cmd_wiki(args) -> int:
     """`lynx wiki [PATH]`: a page of the wiki built from the code (a folder
     or a file), or with --export every page as Markdown (lynx/wiki.py)."""
@@ -1587,6 +1643,7 @@ _DISPATCH = {
     "ci": _cmd_ci,
     "suspects": _cmd_suspects,
     "wiki": _cmd_wiki,
+    "runtime": _cmd_runtime,
     "expand": _cmd_expand,
 }
 

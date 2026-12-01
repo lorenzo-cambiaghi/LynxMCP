@@ -171,7 +171,7 @@ def _ranked(f: dict, status: str, recent: dict, reached: set) -> dict:
             "priority": round(SEVERITY[f["severity"]] * math.sqrt(1 + commits) * (1.5 if untested else 1), 2)}
 
 
-def fix_first(found: list, recent: dict, reached: set, marks: dict) -> dict:
+def fix_first(found: list, recent: dict, reached: set, marks: dict, runtime: dict | None = None) -> dict:
     """The findings as a queue. Now: high or medium in code that changed in
     the window; next: the rest of the code that changed; later: code nobody
     touched (cheap to leave), and what a person acknowledged. A finding
@@ -185,6 +185,14 @@ def fix_first(found: list, recent: dict, reached: set, marks: dict) -> dict:
         if status == "false_positive":
             continue
         item = _ranked(f, status, recent, reached)
+        if runtime:
+            # A finding in code that takes time at runtime (an imported profile,
+            # lynx/runtime.py) comes before the same finding in code that never runs.
+            from .runtime import share_of
+            share = share_of(runtime, f["path"], f.get("symbol") or "")
+            if share:
+                item["runtime_share"] = round(share, 3)
+                item["priority"] = round(item["priority"] * (1 + 4 * share), 2)
         commits = item["commits"]
         if status == "acknowledged" or not commits:
             later.append(item)
@@ -268,7 +276,7 @@ def _plans(hold, root, gv, found, marks, recent, reached, dead_code, target, lim
 
 def report(hold, root: str, history, store, *, target: str = "", days: int = 180, limit: int = 20,
            view: str = "hotspots", mark: str | None = None, tested=None, now: float | None = None,
-           dead_code=None) -> dict:
+           dead_code=None, runtime: dict | None = None) -> dict:
     """health with its findings. `hold()` gives a context that yields the
     graph held still (the server's lock, or the graph itself); `tested(G)`
     gives (functions the tests reach, where that comes from);
@@ -305,12 +313,15 @@ def report(hold, root: str, history, store, *, target: str = "", days: int = 180
     hidden = Counter((marks.get(f["id"]) or {}).get("status") for f in found)
     shown = [f for f in found if (marks.get(f["id"]) or {}).get("status") != "false_positive"]
     out["view"] = view
+    if runtime:
+        from .runtime import summary as runtime_summary
+        out["runtime"] = runtime_summary(runtime, limit=5)
     out["findings"] = {"total": len(found), "shown": len(shown), "scan": scanned,
                        "by_rule": dict(Counter(f["rule"] for f in shown).most_common()),
                        "in_changed": sum(1 for f in shown if recent.get(f["path"], (0, 0))[0]),
                        "marked": {k: v for k, v in hidden.items() if k}}
     if view == "queue":
-        q = fix_first(found, recent, reached, marks)
+        q = fix_first(found, recent, reached, marks, runtime)
         with hold() as G:
             for item in q["now"] + q["next"] + q["later"]:
                 if item.get("node") is not None:

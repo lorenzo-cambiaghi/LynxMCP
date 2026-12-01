@@ -351,6 +351,8 @@ def _format_finding(i, f: dict, indent: str = "  ") -> list:
         out.append(f"{indent}   Tests to run: " + ", ".join(f"{t['label']} ({t['file']})" for t in tests) + ".")
     elif f.get("untested"):
         out.append(f"{indent}   No test reaches it: write one before the change.")
+    if f.get("runtime_share"):
+        out.append(f"{indent}   It takes {round(f['runtime_share'] * 100, 1)}% of the profiled time.")
     out.append(f"{indent}   {f.get('commits', 0)} commits and {f.get('fixes', 0)} fix commits in the window; "
                f"id {f['id']}")
     return out
@@ -377,6 +379,7 @@ def _format_health_queue(head: str, d: dict) -> list:
     if not (q.get("now") or q.get("next") or q.get("later_total")):
         lines.append("  Nothing to fix: no finding, or every one marked.")
     lines += _format_rule_checks(d)
+    lines += _runtime_lines(d)
     lines.append("  Mark one: mark='ID STATUS [note]', STATUS acknowledged, false_positive, resolved or open.")
     return lines
 
@@ -502,13 +505,23 @@ def _format_health(source: str, d: dict) -> str:
     return "\n".join(lines + _findings_summary(d))
 
 
+def _runtime_lines(d: dict) -> list:
+    r = d.get("runtime") or {}
+    if not r.get("hot"):
+        return []
+    hot = ", ".join(f"{h['function']} {round(h['share'] * 100, 1)}%" for h in r["hot"][:5])
+    untied = f"; {round(r['untied_share'] * 100)}% of it in code outside the source or not tied" \
+        if r.get("untied_share") else ""
+    return [f"  Runtime ({'/'.join(r.get('formats') or [])}): the most self time in {hot}{untied}."]
+
+
 def _findings_summary(d: dict) -> list:
     f = d.get("findings")
     if not f or not f.get("shown"):
-        return []
+        return _runtime_lines(d)
     rules = ", ".join(f"{n} {_rule_name(r)}" for r, n in list((f.get("by_rule") or {}).items())[:6])
     return [f"  Findings: {f['shown']} ({f.get('in_changed', 0)} in code changed in {d.get('days')} days): {rules}. "
-            "view='queue' says what to fix first."]
+            "view='queue' says what to fix first."] + _runtime_lines(d)
 
 
 def _format_change_risk(source: str, d: dict) -> str:

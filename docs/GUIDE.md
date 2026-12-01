@@ -1599,6 +1599,33 @@ source and each folder, `path/file.ext.md` for a file), with links between
 the pages, ready for a docs site or a repository's wiki. Test files have no
 page of their own; they show on the pages of the code they reach.
 
+#### Runtime evidence
+
+`lynx runtime import FILE...` reads profiles and timings and ties them to
+the functions of the graph (a source with the graph); `lynx runtime` shows
+what was imported, `lynx runtime clear` forgets it.
+
+| Format | Written by | Gives |
+|---|---|---|
+| speedscope JSON | `dotnet-trace convert --format Speedscope`, many profilers | self and total time per frame (sampled or evented) |
+| collapsed stacks (`a;b;c 42`) | perf, py-spy, the flame graph tools | self and total samples per frame |
+| `.cpuprofile` | Chrome, Node (V8) | self and total time per function, with its file and line |
+| `pstats` | Python's cProfile | self and total time, with file and line |
+| JUnit XML | most test runners | each test's seconds |
+| BenchmarkDotNet (`*-report-full.json`, `*-report.csv`) | BenchmarkDotNet | each benchmark's mean |
+
+The format is told apart by the content. A profiled function is tied to
+the function of the graph whose lines hold its file and line, when the
+profile gives them (a path from another machine is matched by its tail);
+otherwise by its name, when one function of the source has that name. The
+time that cannot be tied (the standard library, native code, a name
+several functions share) is counted and its share is said, never guessed.
+
+With runtime evidence imported, `health` names the functions with the most
+self time, and the fix-first queue ranks a finding higher by the share of
+the time its function takes (a finding in a function with 20% of the time
+weighs 1.8 times as much), and says the share.
+
 #### Command output, distilled
 
 `lynx distill -- <command>` runs the command and prints what an agent needs
