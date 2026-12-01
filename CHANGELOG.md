@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.14.0 - 2026-12-01
 
 ### Added
 
@@ -11,7 +11,7 @@ the hotspots none reaches, and the Architecture page colours parts by the
 share of their functions no test reaches. No test is run, and it is said
 so wherever it shows: a call made through a framework, an HTTP route or a
 subprocess is not in the graph. On a private library tests reach 20,422 of
-99,925 functions this way, and one of its top 20 hotspots none.
+99,941 functions this way, and one of its top 20 hotspots none.
 
 An answer says when the index is behind the files: while changed files
 wait to be indexed or a build runs, each tool's answer ends with one line
@@ -40,7 +40,7 @@ path (`graph/query.py`), is likely; on request, a name that reads as code
 and no code file writes is possible. Fenced code, web links, placeholders,
 paths from `/`, links to other repositories and history docs such as the
 CHANGELOG are left alone. On a private library of 296 docs it finds one
-broken link, to a README that is gone, and 328 paths that match no file,
+broken link, to a README that is gone, and 323 paths that match no file,
 most of them in two working logs that name other applications' files.
 
 A `dead_code` tool (full profile), `lynx dead-code [PATH]` and a
@@ -55,9 +55,10 @@ named in JSON is written there. Findings are high (private), medium
 a decorator or attribute on it, `override` or `partial`, a method of a
 type with a base the graph could not resolve, or a name that is another's
 with a short prefix (`IsModeBrush` beside `ModeBrush`, which a command
-system finds by name). On this repository it finds 2, both unused; on a
-private C# library of 8,184 files, 127 public members and types nothing in
-the library names and none private, with 293 more a framework may call.
+system finds by name). On this repository it found 2, both unused and
+removed since; on a private C# library of 8,325 files, it finds 135 public
+members and types nothing in the library names and one private, with 283
+more a framework may call.
 Over HTTP this tool, `doc_drift`, `history`, `change_risk`, `health` and
 the `audit` of `graph_query` wait in a queue of their own: a scan of a
 large source or a first read of a long history does not hold up the
@@ -71,11 +72,12 @@ now counts, for every function in every language it reads, where its path
 forks (if, loops, cases, catches, ternaries, comprehension filters, `&&`,
 `||`, `??` and `?:`, by the node names of each tree-sitter grammar; the
 default of a multi-way branch is no fork of its own), so graphs are
-rebuilt once on upgrade. Each answer checks the ranking on the repository itself: scored
-with the history up to 90 days ago, how many of its top 20 files had a fix
-commit since, against the share of all files that had one. On this
-repository 16 of the top 20 had one against 50% of all files (x1.6); on a
-private library of 6,800 commits, 19 of 20 against 44% of 787 files (x2.1).
+rebuilt once on upgrade. Each answer checks the ranking on the repository
+itself: scored with the history up to 90 days ago, how many of its top 20
+files had a fix commit since, against the share of all files that had
+one. On this repository 17 of the top 20 had one against 55% of all files
+(x1.5); on a private library of 6,787 commits, 19 of 20 against 44% of
+797 files (x2.2).
 The Architecture page colours parts by the same complexity and score.
 
 The Architecture page shows the history too. *Color by* puts a bar on
@@ -88,7 +90,7 @@ time). A commit that touched several files of a part counts once for it.
 *Changed together* draws the pairs of parts the same commits changed
 while their code has no link: at least 3 commits, a quarter of the less
 changed one's, the 12 strongest, also listed in the side panel. In the
-src folder of a private library 15 of 289 pairs pass these tests and 12
+src folder of a private library 18 of 291 pairs pass these tests and 12
 are drawn, most of them one part that changes with others it never names. A
 part many others lean on is marked as a hub, and the view downloads as an
 SVG file with its styles inside.
