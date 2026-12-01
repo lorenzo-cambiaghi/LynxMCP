@@ -48,8 +48,8 @@ def _label_tail(label: str) -> str:
 
 
 def _parse(path: str, lang: str):
-    from .chunking import _get_parser
-    src = Path(path).read_bytes()
+    from .chunking import _get_parser, sfc_mask
+    src = sfc_mask(path, Path(path).read_bytes())  # a component: its script
     return src, _get_parser(lang).parse(src).root_node
 
 

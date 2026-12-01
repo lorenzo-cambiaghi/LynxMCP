@@ -697,7 +697,7 @@ ZERO_CONFIG_EXTENSIONS = frozenset({
     ".go", ".rs", ".java", ".rb", ".php", ".kt", ".kts", ".swift",
     ".sh", ".bash", ".ps1", ".sql", ".scala", ".sc", ".lua", ".gd",
     ".md", ".mdx", ".rst", ".txt",
-    ".html", ".css", ".scss", ".vue", ".svelte",
+    ".html", ".css", ".scss", ".vue", ".svelte", ".astro",
     ".glsl", ".vert", ".frag", ".wgsl", ".hlsl", ".slang", ".shader", ".cginc", ".gdshader",
     ".uxml", ".uss", ".xaml", ".axaml", ".yaml", ".yml", ".toml",
 })

@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import bisect
 import os
+import re
 import threading
 from pathlib import Path
 from typing import Callable, Optional
@@ -498,7 +499,7 @@ def grammar_extensions() -> list:
     splitter. The SHA cache records the list, so a file whose extension
     gains or loses a grammar is re-chunked even though its content did not
     change (see CodebaseRAG._load_file_hashes)."""
-    return sorted(_EXT_TO_LANG)
+    return sorted(set(_EXT_TO_LANG) | SFC_EXTENSIONS)
 
 
 # Lazy parser cache: one Parser per language and thread, built on first use,
@@ -534,12 +535,55 @@ def language_for_path(abs_path: str, content: Optional[str] = None) -> Optional[
 
     `.h` is shared by C, C++ and Objective-C. When `content` is supplied and
     carries Objective-C markers, the header is routed to the objc grammar;
-    otherwise `.h` stays mapped to C as before.
+    otherwise `.h` stays mapped to C as before. A Vue, Svelte or Astro
+    component is read by the grammar of its script (see `sfc_mask`).
     """
     suffix = Path(abs_path).suffix.lower()
     if suffix == ".h" and content is not None and _looks_like_objc(content):
         return "objc"
+    if suffix in SFC_EXTENSIONS:
+        return _sfc_language(suffix, content)
     return _EXT_TO_LANG.get(suffix)
+
+
+# Single-file components: their code is the <script> blocks (and the
+# `---` front matter of an Astro page); the template and the styles are no
+# code. `sfc_mask` turns every byte outside the script to a space, line
+# breaks kept, so the TS/JS grammar parses the script where it stands and
+# every line and byte offset is the file's own.
+SFC_EXTENSIONS = frozenset({".vue", ".svelte", ".astro"})
+_SFC_SCRIPT = re.compile(rb"(<script\b[^>]*>)(.*?)(</script\s*>)", re.S | re.I)
+_SFC_FRONT = re.compile(rb"\A(\s*---[ \t]*\r?\n)(.*?)(\r?\n---[ \t]*(?:\r?\n|\Z))", re.S)
+_SFC_LANG = re.compile(r"<script\b[^>]*\blang\s*=\s*[\"'](ts|typescript|tsx)[\"']", re.I)
+
+
+def _sfc_language(suffix: str, content: Optional[str]) -> str:
+    if suffix == ".astro":
+        return "typescript"  # Astro's front matter is TypeScript
+    m = _SFC_LANG.search(content or "")
+    if not m:
+        return "javascript"
+    return "tsx" if m.group(1).lower() == "tsx" else "typescript"
+
+
+def sfc_mask(abs_path: str, data: bytes) -> bytes:
+    """The bytes of a file as its grammar should read them: for a Vue,
+    Svelte or Astro component, its script blocks where they stand and
+    spaces elsewhere (same length, same line breaks); any other file as it
+    is."""
+    if Path(abs_path).suffix.lower() not in SFC_EXTENSIONS:
+        return data
+    keep = [m.span(2) for m in _SFC_SCRIPT.finditer(data)]
+    front = _SFC_FRONT.match(data)
+    if front:
+        keep.append(front.span(2))
+    masked = bytearray(data.translate(_SFC_BLANK))
+    for a, b in keep:
+        masked[a:b] = data[a:b]
+    return bytes(masked)
+
+
+_SFC_BLANK = bytes(b if b in (10, 13) else 32 for b in range(256))
 
 
 # ---------------------------------------------------------------------------
@@ -967,7 +1011,9 @@ def parse_file(abs_path: str, content: str) -> "Optional[tuple]":
     parser = _get_parser(lang_key)
     rules = _LANG_RULES[lang_key]
     try:
-        tree = parser.parse(content.encode("utf-8"))
+        # A component's template and styles read as blanks: the offsets stay
+        # the file's, so callers take their text from `content` as usual.
+        tree = parser.parse(sfc_mask(abs_path, content.encode("utf-8")))
     except Exception:
         return None
     return tree, lang_key, rules

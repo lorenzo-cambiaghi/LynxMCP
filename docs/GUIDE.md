@@ -2582,6 +2582,7 @@ distinct from `.ts`. The code graph covers all of them except SQL.
 | `.sql` | SQL | `CREATE` table / function / view / procedure / trigger / index (named by the object reference) |
 | `.scala`, `.sc` | Scala | def, val, var, type (qualified by object / class / trait) |
 | `.lua` | Lua | functions, incl. `M.f` (dot) and `T:m` (method) forms |
+| `.vue`, `.svelte`, `.astro` | the component's script, TypeScript or JavaScript by its `lang` (Astro's front matter: TypeScript) | what its script holds, as for `.ts` / `.js`; the template and the styles are left out, and every line number is the component file's |
 | `.gd` | GDScript | functions, `_init`, enums, inner classes; a script is a class, so its functions are qualified by its `class_name`, or by the file name when it has none (`Player.take_damage`, `enemy.attack`) |
 
 The GDScript grammar has wheels for Windows x64, Linux x86_64 and macOS on

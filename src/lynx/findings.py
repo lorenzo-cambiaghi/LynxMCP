@@ -639,6 +639,7 @@ def graph_view(G, root: str, target: str = "") -> dict:
 def scan(view: dict, store: Store) -> tuple:
     """The facts of every file of the view: from the store when the file's
     hash has not changed, parsed again otherwise. (facts by path, counts)."""
+    from .chunking import sfc_mask
     t0 = time.perf_counter()
     held = store.facts()
     out, fresh = {}, []
@@ -657,7 +658,7 @@ def scan(view: dict, store: Store) -> tuple:
             out[rel] = json.loads(got[2])
             continue
         try:
-            out[rel] = file_facts(src, e["lang"])
+            out[rel] = file_facts(sfc_mask(e["abs"], src), e["lang"])  # a component: its script
         except Exception:  # a grammar this build lacks, a file it cannot parse: no facts, no findings
             continue
         parsed += 1
