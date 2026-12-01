@@ -252,6 +252,20 @@ of a large open-source project parsed with no error into 153 symbol chunks
 and 131 functions of the graph, where they had been text before. An index
 built before re-chunks those files once, on its next build.
 
+Runtime evidence. `lynx runtime import FILE...` reads the profiles and
+timings a team already produces: speedscope JSON (what `dotnet-trace`
+converts to), collapsed stacks (perf, py-spy and flame graph tools), V8's
+`.cpuprofile`, Python's `pstats`, JUnit XML and BenchmarkDotNet's reports.
+A profiled function is tied to a function of the graph by its file and line
+when the profile has them, else by a name only one function has; the time
+that cannot be tied is counted and said, not guessed. `health` then names
+the functions with the most self time, and in the queue a finding in a
+function that takes time comes before the same finding in code that does
+not run, with the share it takes. `lynx runtime` shows what was imported.
+A cProfile of `health` on this repository tied 49 to 72 functions in 2.6
+seconds, three quarters of its time being in the standard library and in
+native code, which the answer says.
+
 ### Changed
 
 Each thread parses with a tree-sitter parser of its own. The indexer, the
