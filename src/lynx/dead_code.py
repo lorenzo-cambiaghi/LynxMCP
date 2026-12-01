@@ -137,15 +137,24 @@ def dead_code_of(G, source_config: dict, *, target: str = "", include_low: bool 
                                  list(source_config.get("supported_extensions") or ()) + list(TEXT_EXTENSIONS),
                                  source_config.get("ignored_path_fragments") or (),
                                  source_config.get("ignored_globs") or ())
-    out = find(G, source_config["path"], word_counts(files), target=target, include_low=include_low, limit=limit)
-    out["files_read"] = len(files)
+    from .engines import engine_index
+    engine = engine_index(source_config["path"], source_config.get("ignored_path_fragments") or ())
+    out = find(G, source_config["path"], word_counts(files), target=target, include_low=include_low, limit=limit,
+               engine=engine)
+    out["files_read"] = len(files) + engine["assets_read"]
     return out
 
 
 def find(G, root: str, counts: Counter, *, target: str = "", include_low: bool = False,
-         limit: int = 100) -> dict:
+         limit: int = 100, engine: dict | None = None) -> dict:
     """The symbols and files of `target` (a folder of the source, '' for all)
-    that nothing reaches, by the two tests above."""
+    that nothing reaches, by the two tests above. `engine` (lynx/engines.py)
+    adds what a game engine reaches: a script a scene or prefab attaches,
+    the methods a scene's signals call, and the callbacks the engine calls
+    by name (`Update`, `_ready`)."""
+    from .engines import ENGINE_CALLBACKS
+    attached = (engine or {}).get("scripts") or {}
+    handlers = (engine or {}).get("handlers") or {}
     root = os.path.normpath(os.path.abspath(str(root)))
     t = (target or "").replace("\\", "/").strip("/")
     lines_cache: dict = {}
@@ -212,6 +221,10 @@ def find(G, root: str, counts: Counter, *, target: str = "", include_low: bool =
         by_file.setdefault(rel, []).append(nid)
         if name in _RUNTIME or (name.startswith("__") and name.endswith("__")):
             continue
+        if kind == "function" and (name in ENGINE_CALLBACKS or name in handlers.get(rel, ())):
+            continue  # the engine calls it by name, or a scene's signal does
+        if kind == "class" and rel in attached and name == os.path.splitext(os.path.basename(rel))[0]:
+            continue  # a scene or prefab attaches its script
         if "." in label and label.rsplit(".", 2)[-2] == name:
             continue  # a constructor: called by `new` on its type
         if any(e.get("relation") in _DEP and u != nid for u, _, e in G.in_edges(nid, data=True)):

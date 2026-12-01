@@ -559,6 +559,8 @@ def _usage_tail(r: dict) -> str:
         return "calls it"
     if r.get("edge_relation") == "inherits":
         return f"inherits ({r['base_kind']})" if r.get("base_kind") else "inherits"
+    if r.get("edge_relation") == "attaches":
+        return "attaches it"
     hits = r.get("match_lines") or []
     if hits:
         more = f" +{len(hits) - 3}" if len(hits) > 3 else ""

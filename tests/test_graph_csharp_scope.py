@@ -545,3 +545,19 @@ def test_outside_files_by_pattern_link_their_folder_and_an_unknown_property_sees
         other = tmp_path / f"r{i}"
         _tree(other, {"App/App.csproj": f"<Project><ItemGroup>{item}</ItemGroup></Project>\n"})
         assert msbuild_project_refs(str(other / "App"), str(other)) is None, item
+
+
+def test_one_qualified_name_in_two_projects_is_two_types(tmp_path):
+    # Partial declarations of a name are one type, but only within one
+    # project: the call binds to the Pool of the project App references.
+    G = _graph(tmp_path, {
+        "Core/Core.csproj": _proj(),
+        "Core/Pool.cs": "namespace Game;\npublic static class Pool { public static void Rent() { } }\n",
+        "Legacy/Legacy.csproj": _proj(),
+        "Legacy/Pool.cs": "namespace Game;\npublic static class Pool { public static void Rent() { } }\n",
+        "App/App.csproj": _proj(r"..\Core\Core.csproj"),
+        "App/Unit.cs": "namespace Game;\npublic class Unit { public void Spawn() { Pool.Rent(); } }\n",
+    })
+    targets = sorted(Path(G.nodes[v]["file"]).parent.name for u, v, d in G.edges(data=True)
+                     if d.get("relation") == "calls" and G.nodes[u].get("label", "").endswith("Unit.Spawn"))
+    assert targets == ["Core"], targets

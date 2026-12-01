@@ -231,6 +231,13 @@ def read_lines(facts: dict) -> list:
         out.append(f"Tests that call into it: {_names(tests, len(tests))}.")
     elif facts.get("reached") is False and facts.get("functions"):
         out.append("No test reaches its functions through calls (read from the graph, no test was run).")
+    uses = facts.get("engine_uses") or []
+    if uses:
+        files = len({asset for asset, _obj in uses})
+        shown = [f"{asset} ({obj})" if obj else asset for asset, obj in uses[:MAX_NAMES]]
+        what = "scene, prefab or asset" if files == 1 else "scenes, prefabs or assets"
+        out.append(f"Attached in {files} {what}: " + _names(shown, len(uses))
+                   + ". They save its serialized fields: one renamed or removed loses the values they hold.")
     if facts.get("decisions"):
         out.append("Decisions that govern it: " + "; ".join(facts["decisions"]) + ".")
     if (facts.get("authors") or 0) >= 2 and facts.get("bus_factor") == 1:

@@ -836,6 +836,28 @@ class CodebaseBackend(SourceBackend):
             except Exception:
                 pass  # graph available but query failed — fall through to search
 
+        # 1b. The scenes and prefabs that attach the script of a class
+        # (lynx/engines.py): a component no code names is used there.
+        try:
+            # Case and all: Unity wants the class named as its file, and a
+            # Godot `player.gd` is not a C# `Player`.
+            leaf_name = symbol.replace("::", ".").rsplit(".", 1)[-1]
+            attached = self.engine_index().get("scripts") or {}
+            root = self.source_config.get("path")
+            for script, uses in attached.items():
+                if os.path.splitext(os.path.basename(script))[0] != leaf_name:
+                    continue
+                for asset, obj in uses:
+                    kind = {".unity": "GameObject", ".prefab": "GameObject", ".tscn": "node"}.get(
+                        os.path.splitext(asset)[1].lower(), "asset")
+                    add({"symbol": obj or os.path.basename(asset), "kind": kind,
+                         "file": os.path.join(root, asset), "start_line": 0, "end_line": 0,
+                         "edge_relation": "attaches", "source": "engine"})
+                    if len(out) >= limit:
+                        return out
+        except Exception:
+            pass
+
         # 2. Lexical search for non-call uses, verified word by word
         try:
             hits = self.rag.lexical_search(symbol, top_k=limit * 2)
@@ -1456,6 +1478,41 @@ class CodebaseBackend(SourceBackend):
     # rebuilt more often than this while the watcher writes.
     _INDEX_TTL = 60.0
 
+    # Unity and Godot scenes are read again at most this often: a project's
+    # thousand prefabs take seconds (lynx/engines.py).
+    _ENGINE_TTL = 300.0
+
+    def engine_index(self, wait: bool = True) -> dict:
+        """The scripts the source's Unity and Godot scenes, prefabs and assets
+        attach, and the methods their signals call (lynx/engines.py). With
+        `wait` false, what was read last (empty the first time) while a
+        thread reads it again: the hook never waits for a scan."""
+        cache = self.__dict__.setdefault("_engine", {"lock": threading.Lock(), "index": None, "at": 0.0,
+                                                     "job": None})
+        fresh = cache["index"] is not None and time.time() - cache["at"] < self._ENGINE_TTL
+        if fresh:
+            return cache["index"]
+
+        def run():
+            try:
+                from ..engines import engine_index
+                cache["index"] = engine_index(self.source_config["path"],
+                                              self.source_config.get("ignored_path_fragments") or ())
+            except Exception as e:
+                print(f"[context] {self.name}: no engine scenes ({e})", file=sys.stderr)
+                cache["index"] = cache["index"] or {"scripts": {}, "handlers": {}, "assets_read": 0}
+            finally:
+                cache["at"] = time.time()
+
+        with cache["lock"]:
+            job = cache["job"]
+            if job is None or not job.is_alive():
+                job = cache["job"] = threading.Thread(target=run, daemon=True, name=f"lynx-engine-{self.name}")
+                job.start()
+        if wait:
+            job.join()
+        return cache["index"] or {"scripts": {}, "handlers": {}, "assets_read": 0}
+
     def session_log(self):
         """The log of what sessions read and edited, shared by every Lynx
         process that serves this source (lynx/file_context.py)."""
@@ -1529,6 +1586,9 @@ class CodebaseBackend(SourceBackend):
             except TimeoutError:
                 pass
             self._start_ranking()
+        uses = (self.engine_index(wait=False).get("scripts") or {}).get(rel)
+        if uses:
+            facts["engine_uses"] = uses
         try:
             from ..decisions import for_file, line_for
             facts["decisions"] = [line_for(d) for d in for_file(self.decisions(), rel)][:3]

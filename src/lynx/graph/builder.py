@@ -907,6 +907,7 @@ class GraphLayer:
         Python class has no namespace and no csproj, so it was visible from
         everywhere, and a C# call on an unknown receiver landed in it."""
         self.__dict__.pop("_cs_reach", None)  # csproj files may have changed since the last pass
+        self._unity_asm_fresh()  # and asmdef files
         owner, methods, ext = {}, {}, {}
         for u, v, d in self._graph.edges(data=True):
             if d.get("relation") != "contains":
@@ -994,7 +995,12 @@ class GraphLayer:
         if start:
             chain = self._type_chain(start, cs)
             for tk in chain:
-                found = cs["methods"].get(tk, {}).get(name)
+                # Declarations of one qualified name are one type when they
+                # are partial, in one assembly; two assemblies (two MSBuild
+                # projects, two Unity asmdefs) each with a `Game.Pool` are
+                # two types, and the caller sees the one it references.
+                found = [f for f in cs["methods"].get(tk, {}).get(name) or ()
+                         if self._csharp_sees(file_path, (self._nodes_by_id.get(f) or {}).get("file"))]
                 if found:
                     targets = found
                     break
@@ -1259,12 +1265,36 @@ class GraphLayer:
         self.__dict__["_cs_reach"] = reach
         return reach
 
+    # The asmdef files are read again when a pass starts and the last read is
+    # older than this: the passes of one build share one read (a walk of the
+    # whole project), and a later update sees an asmdef changed since.
+    _UNITY_ASM_TTL = 60.0
+
+    def _unity_asm_fresh(self) -> None:
+        held = self.__dict__.get("_unity_asm")
+        if held is not None and time.monotonic() - held[1] > self._UNITY_ASM_TTL:
+            self.__dict__.pop("_unity_asm", None)
+
+    def _unity_assemblies(self):
+        """The Unity assemblies under the codebase (graph/unity_asm.py);
+        empty outside Unity."""
+        held = self.__dict__.get("_unity_asm")
+        if held is None:
+            from .unity_asm import UnityAssemblies
+            held = self.__dict__["_unity_asm"] = (UnityAssemblies(str(self.codebase_path)), time.monotonic())
+        return held[0]
+
     def _csharp_sees(self, from_file: str, to_file: str) -> bool:
         """Whether code in `from_file` can name what `to_file` declares, as
         far as project references go: a type in a project the file's project
         does not reference is not there for the compiler, whatever its name.
         A file outside any project, or a project whose references are
         unknown, sees everything."""
+        unity = self._unity_assemblies()
+        if unity:
+            seen = unity.sees(from_file or "", to_file or "")
+            if seen is not None:
+                return seen
         a, b = self._csproj_dir(from_file or ""), self._csproj_dir(to_file or "")
         if not a or not b:
             return True
@@ -1398,6 +1428,7 @@ class GraphLayer:
         added = 0
         imported = usings = None
         self.__dict__.pop("_cs_reach", None)
+        self._unity_asm_fresh()
         for file_path, items in self._raw_inherits_by_file.items():
             if self._full_build:
                 self._pause_point()
