@@ -238,6 +238,8 @@ def read_lines(facts: dict) -> list:
         out.append(f"Tests that call into it: {_names(tests, len(tests))}.")
     elif facts.get("reached") is False and facts.get("functions"):
         out.append("No test reaches its functions through calls (read from the graph, no test was run).")
+    from .vendor_docs import line_for
+    out += line_for(facts.get("vendor_docs") or [])
     uses = facts.get("engine_uses") or []
     if uses:
         files = len({asset for asset, _obj in uses})

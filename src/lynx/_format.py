@@ -265,7 +265,8 @@ def _format_doc_drift(source: str, d: dict) -> str:
     head = f"doc drift in {d.get('target')!r} of {source!r}"
     found = d.get("findings") or []
     if not found:
-        return f"{head}: every checked reference in its {d.get('docs_read', '?')} docs points at something that exists."
+        return "\n".join([f"{head}: every checked reference in its {d.get('docs_read', '?')} docs points at "
+                          "something that exists."] + _vendor_drift(d))
     tally = ", ".join(f"{n} {k}" for k, n in (d.get("counts") or {}).items())
     lines = [f"{head}: {d.get('total')} references ({tally}) in {d.get('docs_read', '?')} docs.",
              "  certain: a link to a missing file; likely: a path that matches no file; "
@@ -274,7 +275,19 @@ def _format_doc_drift(source: str, d: dict) -> str:
         lines.append(f"  {f['level']:<8} {f['doc']}:{f['line']}  {f['ref']}  ({f['why']})")
     if len(found) < d.get("total", 0):
         lines.append(f"  and {d['total'] - len(found)} more")
-    return "\n".join(lines)
+    return "\n".join(lines + _vendor_drift(d))
+
+
+def _vendor_drift(d: dict) -> list:
+    uses = d.get("deprecated_uses") or []
+    if not uses:
+        return []
+    out = [f"  Code that calls what its vendor's docs call deprecated ({len(uses)}, from "
+           f"{d.get('vendor_pages', 0)} pages of docs sources):"]
+    for u in uses[:40]:
+        out.append(f"    {u['file']}:{u['line']}  {u['api']}" + (f" (x{u['uses']})" if u["uses"] > 1 else "")
+                   + f"  {u['note']}" + (f" {u['url']}" if u["url"] else ""))
+    return out
 
 
 def _format_dead_code(source: str, d: dict) -> str:
@@ -860,6 +873,16 @@ def _format_describe_symbol(symbol: str, d: dict, root=None) -> str:
                          + (f"  [d{r['depth']}]" if r.get("depth") else ""))
     else:
         lines.append("  (none found)")
+
+    vendor = d.get("vendor_docs") or []
+    if vendor:
+        lines.append("")
+        lines.append("OUTSIDE APIS IT CALLS, WITH THEIR DOCS:")
+        for x in vendor[:10]:
+            lines.append(f"  • {x['api']} (line {', '.join(str(n) for n in x['lines'][:3])})  "
+                         f"{x['url'] or x['title']}"
+                         + (f"  DEPRECATED: {x['note']}" if x["deprecated"] else "")
+                         + ("  (matched by member name)" if x["how"] == "member" else ""))
 
     return "\n".join(lines)
 

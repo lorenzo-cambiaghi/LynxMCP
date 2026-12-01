@@ -1201,6 +1201,19 @@ class CodebaseBackend(SourceBackend):
             "other_definitions": len(others),
             "other_definition_files": sorted(set(others))[:10],
         }
+        if top and top.get("file"):
+            # The docs of the outside APIs its lines call, when a docs source
+            # describes them (lynx/vendor_docs.py).
+            try:
+                vendor = self.vendor_index()
+                if vendor:
+                    from ..vendor_docs import links
+                    path = top["file"] if os.path.isabs(top["file"]) else os.path.join(self.source_config["path"],
+                                                                                        top["file"])
+                    text = Path(path).read_text(encoding="utf-8", errors="replace")
+                    result["vendor_docs"] = links(text, vendor, top.get("start_line") or 1, top.get("end_line"))
+            except Exception as e:  # an extra: never the reason a description fails
+                print(f"[describe] {getattr(self, 'name', '?')}: no vendor docs ({e})", file=sys.stderr)
         if self.graph is not None:
             if top_nid is not None:
                 # The callers and callees of the definition shown, not of
@@ -1481,7 +1494,14 @@ class CodebaseBackend(SourceBackend):
         (lynx/doc_drift.py)."""
         self._before_read()
         from ..doc_drift import doc_drift_of
-        return doc_drift_of(self.source_config, target=target, limit=limit, include_possible=include_possible)
+        return doc_drift_of(self.source_config, target=target, limit=limit, include_possible=include_possible,
+                            vendor=self.vendor_index())
+
+    def vendor_index(self):
+        """The docs of the webdoc and PDF sources kept beside this one, as an
+        index of the APIs they describe (lynx/vendor_docs.py)."""
+        from ..vendor_docs import dump_dirs, index_for
+        return index_for(dump_dirs(Path(self.storage_dir).parent))
 
     def history_index(self, days: int = 180) -> dict:
         """Commits per file and their authors, for the map's overlays."""
@@ -1647,6 +1667,13 @@ class CodebaseBackend(SourceBackend):
         uses = (self.engine_index(wait=False).get("scripts") or {}).get(rel)
         if uses:
             facts["engine_uses"] = uses
+        try:
+            vendor = self.vendor_index()
+            if vendor:
+                from ..vendor_docs import links
+                facts["vendor_docs"] = links(Path(abs_path).read_text(encoding="utf-8", errors="replace"), vendor)
+        except Exception as e:
+            print(f"[context] {self.name}: no vendor docs ({e})", file=sys.stderr)
         try:
             from ..decisions import for_file, line_for
             facts["decisions"] = [line_for(d) for d in for_file(self.decisions(), rel)][:3]

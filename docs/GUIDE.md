@@ -1548,6 +1548,36 @@ commit's rank among the commits of the 60 days before the fix is compared
 with its rank by recency alone. The graph is left out of the check, since
 it is today's.
 
+#### Vendor docs next to the code
+
+A webdoc or PDF source keeps its pages as markdown in its storage folder.
+Lynx reads each page for the APIs it describes (the last part of its
+address, such as `ScriptReference/Physics.Raycast.html` or
+`api/system.io.file.readalltext`, its headings, and a dotted name that opens
+one of its lines) and for a note near its top saying that what it describes
+is obsolete or deprecated. A note about some overloads only ("these
+overloads are obsolete") does not mark the API.
+
+A line of code that calls a dotted name (`Physics.Raycast(`,
+`File.ReadAllText(`, `requests.get(`, `Camera.main`) is tied to the page of
+that API, matched on its last two parts, any case, comments and strings
+left out. A call on a variable (`rb.AddForce(`) names no type: it is tied by
+its member only when one page alone describes a member of that exact name,
+and it says so.
+
+Where it shows:
+
+- the file context hook, on the first read of a file: the calls its
+  vendor's docs call deprecated, with their note and address, then the docs
+  of the other APIs it calls;
+- `describe_symbol`: the outside APIs the symbol's lines call, with their
+  pages;
+- `doc_drift`: every call in the source (or folder) to an API its vendor's
+  docs call deprecated.
+
+The docs sources are the ones kept in the same storage folder as the
+codebase source; no setting ties them together.
+
 #### Command output, distilled
 
 `lynx distill -- <command>` runs the command and prints what an agent needs

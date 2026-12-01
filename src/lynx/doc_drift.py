@@ -137,7 +137,7 @@ def check(root: str, doc_files, code_words: Counter, *, target: str = "", limit:
 
 
 def doc_drift_of(source_config: dict, *, target: str = "", limit: int = 200,
-                 include_possible: bool = False) -> dict:
+                 include_possible: bool = False, vendor=None) -> dict:
     """`check` over a codebase source, with its own ignore rules: its docs,
     and the words of its code files."""
     from .dead_code import word_counts
@@ -155,4 +155,13 @@ def doc_drift_of(source_config: dict, *, target: str = "", limit: int = 200,
     out = check(path, docs, words, target=target, limit=limit, known_files=known,
                 include_possible=include_possible)
     out["docs_read"] = len(docs)
+    if vendor:
+        # The other way round: code that calls what its vendor's docs (a
+        # webdoc or PDF source) call deprecated (lynx/vendor_docs.py).
+        from .vendor_docs import deprecated_uses
+        t = (target or "").replace("\\", "/").strip("/")
+        rels = [r.replace("\\", "/") for r in (os.path.relpath(f, path) for f in code)]
+        rels = [r for r in rels if not t or t == "." or r == t or r.startswith(t + "/")]
+        out["deprecated_uses"] = deprecated_uses(path, rels, vendor, limit=limit)
+        out["vendor_pages"] = len(vendor.pages)
     return out

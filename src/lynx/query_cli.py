@@ -452,8 +452,10 @@ class _GitOnly:
 
     def doc_drift(self, source, target="", include_possible=False, limit=200):
         from .doc_drift import doc_drift_of
-        return doc_drift_of(self.backends[source].source_config, target=target, limit=limit,
-                            include_possible=include_possible)
+        from .vendor_docs import dump_dirs, index_for
+        b = self.backends[source]
+        return doc_drift_of(b.source_config, target=target, limit=limit, include_possible=include_possible,
+                            vendor=index_for(dump_dirs(b.storage_dir.parent)))
 
     def dead_code(self, source, target="", include_low=False, limit=100):
         from .dead_code import dead_code_of
