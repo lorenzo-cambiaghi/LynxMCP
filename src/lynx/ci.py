@@ -1,0 +1,321 @@
+"""`lynx ci`: what a change brings, checked in a CI job with no index, no
+model and no configuration.
+
+It builds the code graph and reads the git history into a folder of its
+own (a temporary one, or one the job caches between runs), then gathers:
+the findings of `health` in the lines the change touches, the secrets in
+the tree and in the change, what `change_risk` says (the code outside that
+leans on the change, the files that usually change with it and are
+missing, the tests that reach it), the share of the changed lines the
+tests run when a coverage report is given, the dead code and the docs that
+name what the code no longer has.
+
+Gates decide the exit code: `secrets` (a secret outside the baseline),
+`findings` (a high or medium finding the change brings: one the changed
+files did not have at the base, read from their content there with the
+same rules), `coverage` (the changed lines under the minimum). Only the
+gates asked for fail the job; the rest is reported. A finding that was
+already there is listed as touched when the change edits its lines, and
+fails nothing.
+
+Outputs: SARIF 2.1.0 for GitHub code scanning, a Code Quality report for
+GitLab merge requests, and a Markdown summary for the pull request.
+"""
+from __future__ import annotations
+
+import contextlib
+import hashlib
+import json
+import os
+import tempfile
+from pathlib import Path
+from typing import Optional
+
+GATES = ("secrets", "findings", "coverage")
+_FILE_WIDE = ("large_file",)
+_NEVER_NEW = ("file_cycle",)
+
+
+def auto_base() -> Optional[str]:
+    """The branch a pull or merge request goes into, from the CI's own
+    variables (GitHub Actions, GitLab CI), as a remote ref."""
+    for var in ("GITHUB_BASE_REF", "CI_MERGE_REQUEST_TARGET_BRANCH_NAME"):
+        ref = os.environ.get(var)
+        if ref:
+            return f"origin/{ref}"
+    return None
+
+
+def _span(f: dict, G) -> tuple:
+    if f["rule"] in _FILE_WIDE:
+        return 1, 10 ** 9
+    end = f["line"]
+    node = f.get("node")
+    if node is not None and node in G:
+        end = G.nodes[node].get("end_line") or end
+    if f.get("lines"):
+        end = max(end, f["line"] + f["lines"] - 1)
+    return f["line"], end
+
+
+def in_change(f: dict, ranges: dict, G) -> bool:
+    """Whether a finding sits in the lines a change touches."""
+    if f["rule"] in _NEVER_NEW or f["path"] not in ranges:
+        return False
+    a, b = _span(f, G)
+    return any(x <= b and a <= y for x, y in ranges[f["path"]])
+
+
+def health_view(G, root: str) -> dict:
+    from .findings import graph_view
+    return graph_view(G, root)
+
+
+def _key(f: dict) -> tuple:
+    """A finding as the base and the change can both name it: rule, file,
+    the last part of its symbol (the graph qualifies names, a parse alone
+    does not)."""
+    return f["rule"], f["path"], (f.get("symbol") or "").rsplit(".", 1)[-1]
+
+
+def base_keys(root: str, point: str, files: dict, view: dict) -> set:
+    """The findings each changed file had at `point` (the commit the change
+    left), from its content there, parsed with the same rules. A file new
+    in the change had none."""
+    import subprocess
+    from .findings import detect, file_facts
+    keys = set()
+    for rel, f in files.items():
+        lang = (view["files"].get(rel) or {}).get("lang")
+        if not lang or f.get("status") == "A":
+            continue
+        old = f.get("from") or rel
+        got = subprocess.run(["git", "-C", root, "show", f"{point}:{old}"], capture_output=True)
+        if got.returncode != 0:
+            continue
+        try:
+            fx = file_facts(got.stdout, lang)
+        except Exception:  # a grammar this build lacks: no base word on the file
+            continue
+        bview = {"files": {rel: {"abs": "", "lang": lang, "classes": [(c["s"], c["e"], c["name"], f"base:{c['name']}")
+                                                                      for c in fx["classes"]],
+                                 "functions": [(x["s"], x["e"], x["name"], f"base:{x['name']}")
+                                               for x in fx["functions"]]}},
+                 "imports": set(), "weight": {}}
+        keys |= {_key(x) for x in detect(bview, {rel: fx}) if x["rule"] not in _NEVER_NEW}
+    return keys
+
+
+def run(root: str, *, base: Optional[str] = None, storage: Optional[str] = None, days: int = 180,
+        coverage_report: Optional[str] = None, min_coverage: Optional[float] = None,
+        fail_on: tuple = ("secrets",), dead: bool = True, drift: bool = True) -> dict:
+    from . import health, secret_scan
+    from .change_risk import assess, read_diff
+    from .config import scan_codebase
+    from .coverage import Coverage, code_ranges, import_report, store_for
+    from .findings import Store
+    from .graph import GraphLayer
+    from .history import GitHistory
+
+    root = os.path.normpath(os.path.abspath(root))
+    scan = scan_codebase(root)
+    exts, ignored = scan["extensions"], scan["ignored_path_fragments"]
+    where = Path(storage) if storage else Path(tempfile.mkdtemp(prefix="lynx-ci-"))
+    layer = GraphLayer(storage_dir=where / "graph", codebase_path=Path(root), supported_extensions=exts,
+                       ignored_path_fragments=ignored)
+    layer.rebuild(force=False)
+    G = layer.graph
+    history = GitHistory(root, where / "history.sqlite")
+    cfg = {"path": root, "supported_extensions": exts, "ignored_path_fragments": ignored}
+    hold = lambda: contextlib.nullcontext(G)  # noqa: E731
+    rep = health.report(hold, root, history, Store(where), view="findings", limit=10 ** 6, days=days)
+    out = {"root": root, "base": base, "extensions": exts, "findings_total": rep["findings"]["shown"],
+           "findings": rep["list"], "rule_checks": rep.get("rule_checks") or []}
+    cov = None
+    if coverage_report:
+        from .fs_scan import list_candidate_files
+        files = list_candidate_files(root, exts, ignored, ())
+        rels = [os.path.relpath(f, root).replace("\\", "/") for f in files]
+        out["coverage_import"] = import_report([coverage_report], root, rels, store_for(where))
+        cov = Coverage(store_for(where), root)
+    out["new"], out["touched"] = [], []
+    if base:
+        import subprocess
+        diff = read_diff(root, base)
+        live = {p: f for p, f in diff["files"].items() if f["status"] != "D"}
+        ranges = {p: f["ranges"] for p, f in live.items() if f.get("ranges")}
+        out["change"] = assess(root, G, history, base, coverage=cov or None)
+        if cov:
+            got = cov.changed_lines(code_ranges(diff["files"]))
+            got["percent"] = round(100 * got["covered"] / got["coverable"], 1) if got["coverable"] else None
+            out["coverage"] = got
+        point = subprocess.run(["git", "-C", root, "merge-base", base, "HEAD"], capture_output=True,
+                               text=True).stdout.strip()
+        before = base_keys(root, point, live, health_view(G, root)) if point else set()
+        # New: a finding of a changed file its version at the base did not
+        # have. Touched: one it had, in lines the change touches.
+        for f in out["findings"]:
+            if f["path"] not in live or f["rule"] in _NEVER_NEW:
+                continue
+            if _key(f) not in before:
+                out["new"].append(f)
+            elif in_change(f, ranges, G):
+                out["touched"].append(f)
+    out["secrets"] = secret_scan.scan_tree(root, ignored=ignored, risky=True,
+                                           baseline=secret_scan.load_baseline(root))
+    if dead:
+        from .dead_code import dead_code_of
+        out["dead_code"] = dead_code_of(G, cfg, limit=500)
+    if drift:
+        from .doc_drift import doc_drift_of
+        out["doc_drift"] = doc_drift_of(cfg, limit=500)
+    gates = {}
+    gates["secrets"] = {"failed": out["secrets"]["new"] > 0, "new": out["secrets"]["new"],
+                        "known": sum(1 for s in out["secrets"]["secrets"] if s.get("known"))}
+    serious = [f for f in out["new"] if f["severity"] in ("high", "medium")]
+    gates["findings"] = {"failed": bool(serious), "new": len(out["new"]), "serious": len(serious),
+                         "checked": base is not None}
+    pct = (out.get("coverage") or {}).get("percent")
+    gates["coverage"] = {"failed": min_coverage is not None and pct is not None and pct < min_coverage,
+                         "percent": pct, "min": min_coverage, "checked": pct is not None}
+    for g in gates:
+        gates[g]["gate"] = g in fail_on
+    out["gates"] = gates
+    out["failed"] = [g for g in fail_on if gates.get(g, {}).get("failed")]
+    return out
+
+
+# ----------------------------------------------------------------------
+# outputs
+# ----------------------------------------------------------------------
+
+_LEVEL = {"high": "warning", "medium": "warning", "low": "note"}
+_CQ_SEVERITY = {"high": "major", "medium": "minor", "low": "info"}
+
+
+def sarif(r: dict) -> dict:
+    from .findings import RULES
+    from .secret_scan import sarif as secret_sarif
+    doc = secret_sarif(r["secrets"])
+    run = doc["runs"][0]
+    rules = {x["id"]: x for x in run["tool"]["driver"]["rules"]}
+    new_ids = {f["id"] for f in r.get("new") or ()}
+
+    def rule(rid, name, level):
+        rules.setdefault(rid, {"id": rid, "name": name, "shortDescription": {"text": name},
+                               "defaultConfiguration": {"level": level}})
+
+    for f in r.get("findings") or ():
+        rid = f"health/{f['rule']}"
+        rule(rid, RULES.get(f["rule"], (f["rule"],))[0], _LEVEL[f["severity"]])
+        run["results"].append({
+            "ruleId": rid, "level": _LEVEL[f["severity"]],
+            "message": {"text": f["message"] + (" (new in this change)" if f["id"] in new_ids else "")},
+            "locations": [{"physicalLocation": {"artifactLocation": {"uri": f["path"]},
+                                                "region": {"startLine": max(1, f["line"])}}}],
+            "partialFingerprints": {"lynxFinding/v1": f["id"]}})
+    for s in (r.get("dead_code") or {}).get("symbols") or ():
+        rid = f"dead-code/{s['tier']}"
+        rule(rid, f"dead code ({s['tier']})", "note")
+        run["results"].append({"ruleId": rid, "level": "note", "message": {"text": f"{s['label']}: {s['evidence']}"},
+                               "locations": [{"physicalLocation": {"artifactLocation": {"uri": s["file"]},
+                                                                   "region": {"startLine": max(1, s["line"])}}}]})
+    for d in (r.get("doc_drift") or {}).get("findings") or ():
+        rid = f"doc-drift/{d['kind']}"
+        rule(rid, f"doc names a {d['kind']} the code does not have", "note")
+        run["results"].append({"ruleId": rid, "level": "note", "message": {"text": f"`{d['ref']}`: {d['why']}"},
+                               "locations": [{"physicalLocation": {"artifactLocation": {"uri": d["doc"]},
+                                                                   "region": {"startLine": max(1, d["line"])}}}]})
+    run["tool"]["driver"]["name"] = "lynx"
+    run["tool"]["driver"]["rules"] = sorted(rules.values(), key=lambda x: x["id"])
+    return doc
+
+
+def _cq(check: str, description: str, severity: str, path: str, line: int, key: str) -> dict:
+    return {"description": description, "check_name": check, "severity": severity,
+            "fingerprint": hashlib.sha1(f"{check}|{path}|{key}".encode("utf-8")).hexdigest(),
+            "location": {"path": path, "lines": {"begin": max(1, line)}}}
+
+
+def codequality(r: dict) -> list:
+    """GitLab's Code Quality report: one entry per issue."""
+    out = []
+    for s in r["secrets"].get("secrets") or ():
+        out.append(_cq(f"secret/{s['rule']}", f"{s['name']}: {s['masked']}",
+                       "info" if s.get("known") else "blocker", s["path"], s["line"], s["fingerprint"]))
+    for x in r["secrets"].get("risky") or ():
+        out.append(_cq(f"risky/{x['rule']}", x["name"], "minor", x["path"], x["line"], f"{x['line']}|{x['code']}"))
+    for f in r.get("findings") or ():
+        out.append(_cq(f"health/{f['rule']}", f["message"], _CQ_SEVERITY[f["severity"]], f["path"], f["line"],
+                       f["id"]))
+    for s in (r.get("dead_code") or {}).get("symbols") or ():
+        out.append(_cq("dead-code", f"{s['label']}: {s['evidence']}", "info", s["file"], s["line"], s["label"]))
+    for d in (r.get("doc_drift") or {}).get("findings") or ():
+        out.append(_cq("doc-drift", f"`{d['ref']}`: {d['why']}", "info", d["doc"], d["line"], d["ref"]))
+    return out
+
+
+def summary(r: dict) -> str:
+    """The Markdown summary a pull request gets."""
+    from .health import step_and_gain
+    g = r["gates"]
+
+    def mark(name):
+        x = g[name]
+        if not x.get("checked", True):
+            return "not checked"
+        if x["failed"]:
+            return "fails the gate" if x["gate"] else "would fail (not a gate)"
+        return "passes"
+
+    verdict = "checks failed: " + ", ".join(r["failed"]) if r["failed"] else "checks passed"
+    lines = [f"### Lynx: {verdict}", "", "| Check | Result | |", "|---|---|---|"]
+    lines.append(f"| Secrets | {g['secrets']['new']} new, {g['secrets']['known']} in the baseline | "
+                 f"{mark('secrets')} |")
+    if r.get("base"):
+        lines.append(f"| Findings this change brings | {g['findings']['new']} ({g['findings']['serious']} high or "
+                     f"medium); {len(r.get('touched') or ())} already there in lines it touches | "
+                     f"{mark('findings')} |")
+    else:
+        lines.append("| Findings this change brings | no base branch to compare with | not checked |")
+    if g["coverage"]["checked"]:
+        lines.append(f"| Changed lines the tests run | {g['coverage']['percent']}%"
+                     + (f" (minimum {g['coverage']['min']}%)" if g["coverage"]["min"] is not None else "")
+                     + f" | {mark('coverage')} |")
+    ch = r.get("change") or {}
+    if ch.get("files"):
+        lines.append(f"| Change | {len(ch['files'])} files, {ch.get('dependents_total', 0)} references from code "
+                     f"outside it, {ch.get('tests_total', 0)} tests reach it | |")
+    secrets = [s for s in r["secrets"].get("secrets") or () if not s.get("known")]
+    if secrets:
+        lines += ["", "**Secrets** (values masked; rotate them, removing them from the file is not enough once "
+                      "pushed):"]
+        lines += [f"- {s['name']} at `{s['path']}:{s['line']}` ({s['masked']})" for s in secrets[:10]]
+    if r.get("new"):
+        lines += ["", "**Findings this change brings** (its files at the base did not have them):"]
+        order = {"high": 0, "medium": 1, "low": 2}
+        for f in sorted(r["new"], key=lambda f: (order[f["severity"]], f["path"], f["line"]))[:10]:
+            step, _gain = step_and_gain(f)
+            lines.append(f"- {f['severity']}: `{f['path']}:{f['line']}` {f['message']}. {step}")
+        if len(r["new"]) > 10:
+            lines.append(f"- and {len(r['new']) - 10} more in the SARIF or Code Quality report")
+    missing = ch.get("missing_partners") or []
+    if missing:
+        lines += ["", "**Files that usually change with these and did not:**"]
+        lines += [f"- `{m['file']}` -> `{m['partner']}` ({m['together']} commits together)" for m in missing[:6]]
+    tests = ch.get("tests") or []
+    if tests:
+        lines += ["", "**Tests that reach the change:** " + ", ".join(f"`{t['label']}`" for t in tests[:8])
+                  + (f" and {ch.get('tests_total', 0) - 8} more" if ch.get("tests_total", 0) > 8 else "")]
+    lines += ["", "<sub>lynx ci: built from the code and its git history on this runner, with no model; "
+                  "nothing left the runner.</sub>"]
+    return "\n".join(lines) + "\n"
+
+
+def write_outputs(r: dict, *, sarif_path=None, codequality_path=None, summary_path=None) -> None:
+    if sarif_path:
+        Path(sarif_path).write_text(json.dumps(sarif(r), indent=2), encoding="utf-8")
+    if codequality_path:
+        Path(codequality_path).write_text(json.dumps(codequality(r), indent=2), encoding="utf-8")
+    if summary_path:
+        Path(summary_path).write_text(summary(r), encoding="utf-8")

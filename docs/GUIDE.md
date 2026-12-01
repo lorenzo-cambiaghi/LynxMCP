@@ -1420,6 +1420,69 @@ a match inside a string, is not one.
 `change_risk` scans the lines a change adds and names a secret among them,
 masked, before the commit.
 
+#### Checks in CI
+
+`lynx ci [PATH]` is made for a CI job: it needs no index, no model and no
+configuration. It builds the code graph and reads the git history into a
+temporary folder (or `--storage DIR`, which a job can cache), finds the base
+branch in `GITHUB_BASE_REF` or `CI_MERGE_REQUEST_TARGET_BRANCH_NAME` (or
+`--base REF`), and reports:
+
+- the findings the change brings: a finding of a changed file is the
+  change's when the file at the base did not have it (read from its content
+  there with the same rules); one that was already there and sits in lines
+  the change edits is listed as touched;
+- the secrets in the tree, against the baseline;
+- what `change_risk` says: references from code outside the change, the
+  files that usually change with it and did not, the tests that reach it;
+- with `--coverage REPORT`, the share of the changed lines the tests run;
+- the dead code and the docs that name missing code (`--no-dead-code`,
+  `--no-doc-drift` leave them out).
+
+`--fail-on` picks the gates that make the exit code 1: `secrets`,
+`findings` (a high or medium finding the change brings) and `coverage`
+(under `--min-coverage`). The default is `secrets`. `--sarif`,
+`--codequality` and `--summary` write SARIF 2.1.0, a GitLab Code Quality
+report and a Markdown summary.
+
+On GitHub, the repository is an action:
+
+```yaml
+name: Lynx
+on: pull_request
+permissions:
+  contents: read
+  pull-requests: write
+  security-events: write
+jobs:
+  lynx:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # the history and the base branch
+      - uses: lorenzo-cambiaghi/LynxMCP@main   # or a release tag
+        with:
+          fail-on: secrets,findings
+```
+
+It installs Lynx, runs `lynx ci`, uploads the SARIF to code scanning,
+writes the summary to the job page and as a pull request comment (edited
+on the next run), and fails the job when a gate fails. Its inputs:
+`fail-on`, `coverage-report` and `min-coverage` (when an earlier step ran
+the tests with coverage), `comment`, `upload-sarif`, `python-version` and
+`package`.
+
+On GitLab, include the template; its findings show in the merge request's
+Code Quality widget:
+
+```yaml
+include:
+  - remote: https://raw.githubusercontent.com/lorenzo-cambiaghi/LynxMCP/main/ci/gitlab/lynx.gitlab-ci.yml
+variables:
+  LYNX_FAIL_ON: secrets,findings
+```
+
 #### Command output, distilled
 
 `lynx distill -- <command>` runs the command and prints what an agent needs

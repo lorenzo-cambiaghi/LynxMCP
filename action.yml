@@ -1,0 +1,91 @@
+name: Lynx code checks
+description: >-
+  Secrets, the findings a pull request brings, its change risk and the
+  coverage of its changed lines, as SARIF for code scanning and a comment
+  on the pull request. No index, no model, nothing leaves the runner.
+branding:
+  icon: eye
+  color: orange
+
+inputs:
+  package:
+    description: 'What pip installs (a version pin, or "." to test a checkout of Lynx itself).'
+    default: lynx-mcp
+  python-version:
+    description: "Python for the job."
+    default: "3.12"
+  fail-on:
+    description: 'Comma-separated gates that fail the job, among secrets, findings and coverage ("" for none).'
+    default: secrets
+  coverage-report:
+    description: "A coverage report the tests wrote earlier in the job (OpenCover, Cobertura, LCOV, JaCoCo, coverage.py JSON)."
+    default: ""
+  min-coverage:
+    description: "The share of changed lines the tests must run, for the coverage gate."
+    default: ""
+  comment:
+    description: "Post the summary as a pull request comment (needs pull-requests write permission)."
+    default: "true"
+  upload-sarif:
+    description: "Upload the SARIF file to code scanning (needs security-events write permission)."
+    default: "true"
+
+outputs:
+  failed:
+    description: "The gates that failed, comma-separated; empty when all passed."
+    value: ${{ steps.lynx.outputs.failed }}
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@v5
+      with:
+        python-version: ${{ inputs.python-version }}
+
+    - name: Install Lynx
+      shell: bash
+      run: python -m pip install --quiet "${{ inputs.package }}"
+
+    - name: Run the checks
+      id: lynx
+      shell: bash
+      env:
+        LYNX_FAIL_ON: ${{ inputs.fail-on }}
+        LYNX_COVERAGE: ${{ inputs.coverage-report }}
+        LYNX_MIN_COVERAGE: ${{ inputs.min-coverage }}
+      run: |
+        args=(ci . --fail-on "$LYNX_FAIL_ON" --sarif lynx.sarif --summary lynx-summary.md --json)
+        if [ -n "$LYNX_COVERAGE" ]; then args+=(--coverage "$LYNX_COVERAGE"); fi
+        if [ -n "$LYNX_MIN_COVERAGE" ]; then args+=(--min-coverage "$LYNX_MIN_COVERAGE"); fi
+        set +e
+        lynx "${args[@]}" > lynx-result.json
+        code=$?
+        set -e
+        echo "exit=$code" >> "$GITHUB_OUTPUT"
+        failed=$(python -c "import json; print(','.join(json.load(open('lynx-result.json')).get('failed', [])))" 2>/dev/null || true)
+        echo "failed=$failed" >> "$GITHUB_OUTPUT"
+        cat lynx-summary.md >> "$GITHUB_STEP_SUMMARY" || true
+
+    - name: Upload SARIF
+      if: always() && inputs.upload-sarif == 'true' && hashFiles('lynx.sarif') != ''
+      uses: github/codeql-action/upload-sarif@v3
+      with:
+        sarif_file: lynx.sarif
+        category: lynx
+
+    - name: Comment on the pull request
+      if: always() && inputs.comment == 'true' && github.event_name == 'pull_request' && hashFiles('lynx-summary.md') != ''
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        PR: ${{ github.event.pull_request.number }}
+      run: |
+        gh pr comment "$PR" --body-file lynx-summary.md --edit-last 2>/dev/null \
+          || gh pr comment "$PR" --body-file lynx-summary.md
+
+    - name: Fail on a gate
+      if: steps.lynx.outputs.exit != '0'
+      shell: bash
+      run: |
+        echo "Lynx gates failed: ${{ steps.lynx.outputs.failed }} (exit ${{ steps.lynx.outputs.exit }})"
+        exit 1

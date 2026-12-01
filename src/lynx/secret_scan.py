@@ -227,7 +227,7 @@ def tree_files(root: str, ignored: Iterable[str] = ()) -> list:
             rels = [p for p in out.stdout.decode("utf-8", "replace").split("\0") if p]
             return [r for r in rels if not any(f"/{f}/" in f"/{r}" for f in frags)]
     except (OSError, subprocess.SubprocessError):
-        pass
+        pass  # no git here: the walk below reads the folder
     rels = []
     for d, dirs, files in os.walk(root):
         dirs[:] = [x for x in dirs if x not in SKIP_DIRS and not x.startswith(".") or x in (".github", ".gitlab")]

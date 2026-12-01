@@ -1202,6 +1202,34 @@ def _cmd_expand(args) -> int:
     return distill.expand(args.ref, lines=args.lines, grep=args.grep)
 
 
+def _cmd_ci(args) -> int:
+    """`lynx ci [PATH]`: the checks of a CI job on a change, with no index
+    and no configuration (lynx/ci.py). Exit 1 when a gate asked for in
+    --fail-on fails, 2 on an error."""
+    from . import ci
+
+    fail_on = tuple(g.strip() for g in (args.fail_on or "").split(",") if g.strip())
+    unknown = [g for g in fail_on if g not in ci.GATES]
+    if unknown:
+        print(f"error: unknown gate {', '.join(unknown)}; gates: {', '.join(ci.GATES)}", file=sys.stderr)
+        return 2
+    base = args.base if args.base is not None else ci.auto_base()
+    try:
+        r = ci.run(args.path or ".", base=base or None, storage=args.storage, days=args.days,
+                   coverage_report=args.coverage, min_coverage=args.min_coverage, fail_on=fail_on,
+                   dead=not args.no_dead_code, drift=not args.no_doc_drift)
+    except Exception as e:  # git missing, a base that does not exist: one line, exit 2
+        print(f"error: {type(e).__name__}: {e}", file=sys.stderr)
+        return 2
+    ci.write_outputs(r, sarif_path=args.sarif, codequality_path=args.codequality, summary_path=args.summary)
+    if args.as_json:
+        _emit_json({"ok": True, "operation": "ci", "gates": r["gates"], "failed": r["failed"],
+                    "new": r["new"], "secrets": r["secrets"], "coverage": r.get("coverage")})
+    else:
+        print(ci.summary(r), end="")
+    return 1 if r["failed"] else 0
+
+
 def _cmd_secrets(args) -> int:
     """`lynx secrets [PATH]`: secrets and risky patterns in a tree, and with
     --history in every line a commit added (lynx/secret_scan.py). Exit 1
@@ -1479,6 +1507,7 @@ _DISPATCH = {
     "distill": _cmd_distill,
     "coverage": _cmd_coverage,
     "secrets": _cmd_secrets,
+    "ci": _cmd_ci,
     "expand": _cmd_expand,
 }
 

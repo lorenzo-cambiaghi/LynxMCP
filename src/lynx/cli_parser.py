@@ -438,6 +438,32 @@ def _build_parser() -> argparse.ArgumentParser:
     sp_distill.add_argument("--hook", action="store_true",
                             help="Claude Code's PreToolUse hook on Bash (reads the hook input on stdin).")
 
+    sp_ci = sub.add_parser(
+        "ci",
+        help="The checks of a CI job on a change, with no index and no configuration: findings in the changed "
+             "lines, secrets, change risk, coverage of the changed lines; SARIF, GitLab Code Quality and a "
+             "Markdown summary. Exit 1 when a gate in --fail-on fails.",
+    )
+    sp_ci.add_argument("path", nargs="?", default=None, help="The repository (default: the current folder).")
+    sp_ci.add_argument("--base", metavar="REF", default=None,
+                       help="The branch the change goes into (default: from GITHUB_BASE_REF or "
+                            "CI_MERGE_REQUEST_TARGET_BRANCH_NAME, as origin/<branch>; '' for none).")
+    sp_ci.add_argument("--storage", metavar="DIR", help="Keep the graph and history here (a cache between runs).")
+    sp_ci.add_argument("--days", type=int, default=180, help="Window of commits (default 180).")
+    sp_ci.add_argument("--coverage", metavar="REPORT", help="A coverage report the tests wrote, to check the "
+                                                            "changed lines.")
+    sp_ci.add_argument("--min-coverage", type=float, metavar="PERCENT",
+                       help="The share of changed lines the tests must run (the coverage gate).")
+    sp_ci.add_argument("--fail-on", default="secrets", metavar="GATES",
+                       help="Comma-separated gates that fail the job: secrets, findings, coverage "
+                            "(default: secrets; '' for none).")
+    sp_ci.add_argument("--sarif", metavar="FILE", help="Write SARIF 2.1.0 (GitHub code scanning).")
+    sp_ci.add_argument("--codequality", metavar="FILE", help="Write a GitLab Code Quality report.")
+    sp_ci.add_argument("--summary", metavar="FILE", help="Write the Markdown summary (a pull request comment).")
+    sp_ci.add_argument("--no-dead-code", action="store_true", help="Leave out the dead code.")
+    sp_ci.add_argument("--no-doc-drift", action="store_true", help="Leave out the docs that name missing code.")
+    sp_ci.add_argument("--json", action="store_true", dest="as_json")
+
     sp_sec = sub.add_parser(
         "secrets",
         help="Secrets (cloud and service keys, private keys, passwords in code or URLs) and risky patterns "

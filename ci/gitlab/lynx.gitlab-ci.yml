@@ -1,0 +1,37 @@
+# Lynx code checks for GitLab merge requests: secrets, the findings a merge
+# request brings, its change risk and the coverage of its changed lines. The
+# findings show in the merge request's Code Quality widget, the summary is
+# kept as an artifact. No index, no model, nothing leaves the runner.
+#
+# Use it with:
+#   include:
+#     - remote: https://raw.githubusercontent.com/lorenzo-cambiaghi/LynxMCP/main/ci/gitlab/lynx.gitlab-ci.yml
+# and set LYNX_FAIL_ON (secrets, findings, coverage), LYNX_COVERAGE and
+# LYNX_MIN_COVERAGE in your variables when you want them.
+
+lynx:
+  stage: test
+  image: python:3.12
+  variables:
+    GIT_DEPTH: "0"
+    LYNX_PACKAGE: lynx-mcp
+    LYNX_FAIL_ON: secrets
+    LYNX_COVERAGE: ""
+    LYNX_MIN_COVERAGE: ""
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+  script:
+    - python -m pip install --quiet "$LYNX_PACKAGE"
+    - git fetch --quiet origin "$CI_MERGE_REQUEST_TARGET_BRANCH_NAME"
+    - |
+      args="ci . --fail-on $LYNX_FAIL_ON --codequality gl-code-quality-report.json --sarif lynx.sarif --summary lynx-summary.md"
+      if [ -n "$LYNX_COVERAGE" ]; then args="$args --coverage $LYNX_COVERAGE"; fi
+      if [ -n "$LYNX_MIN_COVERAGE" ]; then args="$args --min-coverage $LYNX_MIN_COVERAGE"; fi
+      lynx $args
+  artifacts:
+    when: always
+    reports:
+      codequality: gl-code-quality-report.json
+    paths:
+      - lynx-summary.md
+      - lynx.sarif
