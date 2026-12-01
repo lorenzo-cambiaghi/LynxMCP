@@ -163,6 +163,23 @@ is 1 when a secret outside the baseline is found. `change_risk` names a
 secret in the lines a change adds. On this repository the tree and 384
 commits took 4 seconds; on a library of 8,673 files the tree took 12.
 
+Checks in CI. `lynx ci` runs in a CI job with no index, no model and no
+configuration: it builds the graph and reads the history into a folder of
+its own (`--storage` keeps it between runs), takes the base branch from
+GitHub's or GitLab's variables, and reports the findings the change brings,
+the secrets, what `change_risk` says and, given a coverage report, the
+share of the changed lines the tests run. A finding counts as brought by
+the change when the changed file did not have it at the base, read from
+its content there with the same rules; one that was already there is
+listed as touched and fails nothing. `--fail-on secrets,findings,coverage`
+picks the gates that set the exit code. It writes SARIF for code scanning
+(`--sarif`), a GitLab Code Quality report (`--codequality`) and a Markdown
+summary for the pull request (`--summary`). The repository is now also a
+GitHub Action (`uses: lorenzo-cambiaghi/LynxMCP@...`) that installs Lynx,
+runs the checks, uploads the SARIF and comments on the pull request, and
+`ci/gitlab/lynx.gitlab-ci.yml` is a template to include in a GitLab
+pipeline.
+
 ### Changed
 
 Each thread parses with a tree-sitter parser of its own. The indexer, the
