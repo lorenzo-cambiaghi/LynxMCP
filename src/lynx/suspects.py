@@ -53,17 +53,44 @@ _FRAMES = [
                r"(?::\d+)?\)?"),                                                                        # JS
     re.compile(r"(?P<file>[\w./\\-]+\.(?:go|rs|py|cs|ts|js|gd|cpp|c|h)):(?P<line>\d+)"),                 # path:line
 ]
-_IDENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]{2,}")
+# A name: letters, digits and underscores, not starting with a digit, in any
+# alphabet, so an Italian symptom or commit keeps "visibilità" and "più".
+_NAME = re.compile(r"[^\W\d]\w*")
+
+
+def _pieces(token: str) -> list:
+    """`parseHTTPResponse_v2` -> parse, HTTP, Response, v, 2: a new piece at
+    an underscore, between letters and digits, where lower case turns upper,
+    and before the last capital of a run of capitals that a lower case letter
+    follows (HTTPResponse)."""
+    if token.isalpha() and (token.islower() or token.isupper() or token.istitle()):
+        return [token]  # most words: one piece, no walk
+    out, cur = [], ""
+    for i, ch in enumerate(token):
+        if ch == "_":
+            out.append(cur)
+            cur = ""
+            continue
+        if cur:
+            prev, nxt = cur[-1], token[i + 1:i + 2]
+            if (ch.isdigit() != prev.isdigit() or prev.islower() and ch.isupper()
+                    or prev.isupper() and ch.isupper() and nxt.islower()):
+                out.append(cur)
+                cur = ""
+        cur += ch
+    out.append(cur)
+    return [p for p in out if p]
 
 
 def words(text: str) -> list:
-    """Lower-case words, identifiers split at case changes and underscores."""
+    """Lower-case words of three letters or more, identifiers cut into their
+    pieces, without the words every trace and commit has."""
     out = []
-    for ident in _IDENT.findall(text or ""):
-        for part in re.findall(r"[A-Z]+(?=[A-Z][a-z]|\d|\b)|[A-Z]?[a-z]+|\d+", ident):
-            p = part.lower()
-            if len(p) >= 3 and p not in _STOP and not p.isdigit():
-                out.append(p)
+    for token in _NAME.findall(text or ""):
+        for piece in _pieces(token):
+            w = piece.lower()
+            if len(w) >= 3 and not w.isdigit() and w not in _STOP:
+                out.append(w)
     return out
 
 
@@ -154,7 +181,7 @@ def _finish(c: dict) -> None:
     comes (up to 3, as BM25 barely tells more apart), not as text: thousands
     of commits of thousands of lines would not fit in memory."""
     body = "\n".join(c.pop("text"))
-    c["idents"] = frozenset(sys.intern(x) for x in _IDENT.findall(body))
+    c["idents"] = frozenset(sys.intern(x) for x in _NAME.findall(body) if len(x) >= 3)
     got = Counter(words(c["subject"] + " " + " ".join(c["files"]) + " " + " ".join(c["contexts"]) + " " + body))
     c["words"] = {sys.intern(w): min(n, 3) for w, n in got.items()}
 

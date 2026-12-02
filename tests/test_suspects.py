@@ -163,6 +163,14 @@ def test_the_frames_of_node_dotnet_and_java_traces_each_read_once():
     assert [(f["func"], f["file"], f["line"]) for f in sp.parse_symptom(java)["frames"]] == [("bar", "Foo.java", 12)]
 
 
+def test_words_are_cut_from_identifiers_and_kept_whole_in_any_alphabet():
+    from lynx.suspects import words
+    assert words("La visibilità del pannelloHUD è più lenta") == ["visibilità", "del", "pannello", "hud", "più",
+                                                                 "lenta"]
+    assert words("parseHTTPResponse_v2 MAX_SIZE x2max") == ["parse", "http", "response", "max", "size", "max"], \
+        "case turns, a run of capitals, underscores and digits cut a name"
+
+
 def test_a_commit_keeps_its_words_and_names_not_its_text():
     c = _commit("t", 1, "rework the pool", {"app/pool.py": [(1, 2)]},
                 text=["def acquire_slot(self):", "    return self.free.pop()"] + ["cache.refill()"] * 50)
