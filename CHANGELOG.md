@@ -49,8 +49,9 @@ and the answer is the files at least half of those commits changed, the
 lines that list the siblings and the kinds of new file they added. On
 Lynx's own history, a new command learned from the four latest gives the
 17 files all four changed, from the argument parser to the playground page
-and four test files, in 1.6 seconds. The file context hook gives the same, for its folder and name
-pattern, at the first edit of a file git has never seen.
+and four test files, in 1.6 seconds. The file context hook gives the
+same, for its folder and name pattern, at the first edit of a file git
+has never seen.
 
 Unity and Godot projects read as their engines read them. A Unity scene,
 prefab or asset attaches a script by the GUID in its `.meta` file, and a
@@ -61,7 +62,11 @@ a class, `dead_code` no longer reports a component only a scene uses or a
 method only a signal calls, the engines' callbacks (`Update`,
 `OnTriggerEnter2D`, `_ready`, `_physics_process`) are never reported, and the
 file context hook says in which scenes and prefabs a script is attached,
-whose saved values a renamed field loses. Each `.asmdef` (and `.asmref`) now
+whose saved values a renamed field loses. In Godot, a script attached to a
+`.tres` resource or to one embedded in a scene counts as used, a signal
+connected to a node of an instanced or inherited scene reaches the script of
+that scene, and the Godot 3 format reads as Godot 4's does. Each `.asmdef`
+(and `.asmref`) now
 bounds the C# lookup as MSBuild project references do: an assembly sees
 itself and the assemblies it references directly, `Assembly-CSharp` sees
 those that reference themselves automatically, and no asmdef sees
@@ -121,8 +126,9 @@ and `mark="ID false_positive why"` (also acknowledged, resolved, open) keeps
 a person's verdict; a finding marked resolved that is still found comes
 back. The facts of each file are kept by its hash, so a second scan parses
 only what changed: on a Unity project of 2,581 C# files the first scan took
-13 seconds and the next one about one. Each rule is then checked on the repository's own fix
-commits, against all files and against as many of its largest files, and
+13 seconds and the next one about one. Each rule is then checked on the
+repository's own fix commits, against all files and against as many of
+its largest files, and
 the answer says when a rule does no better than size. The LynxManager
 playground has the views and a field to mark a finding.
 
@@ -291,8 +297,17 @@ of the parse it is in.
 The graph names C and C++ functions. It took a function's name from a
 `name` field, which C and C++ do not have: every function of those
 languages was `<anonymous>`, and calls between them resolved only within a
-file. The name is read through the declarators now (`int *A::f(int)` is
-`f`). The findings read it the same way.
+file. The name is read through the declarators now, with the class a
+definition outside it writes (`int *A::f(int)` is `A.f`, `Box<T>::put` is
+`Box.put`), through references, attributes and function pointers (`int
+(*pick(int x))(double)` is `pick`, with one parameter). An operator or a
+destructor keeps its own node: `operator==` and `operator+`, `A` and `~A`,
+`operator bool` and `operator int*`, and Ruby's `save` and `save!` shared
+one. The findings and the search chunks read names the same way: a C or C++
+chunk was named after its function's return type or `<anonymous>`, a
+template always `<anonymous>`. The SHA cache records a revision for the
+chunks of C and C++, so only the files of those two languages are chunked
+again, in place.
 
 The findings read every grammar of the graph. Kotlin and Objective-C
 functions keep their body in no `body` field and were skipped; Ruby's
@@ -302,14 +317,17 @@ Swift's `else if` and `catch { }` were not read as nesting or catches; Rust's
 a JavaScript template string was blanked with the string. Cached facts are
 read again.
 
-A risky-pattern hint of `lynx secrets` prints its line with the string
-literals outside the pattern shown as `"..."` and any secret on it masked: a
-password written beside `verify=False` came out in the text and JSON
-output. The history scan and the suspects read every path whatever the
-user's `diff.noprefix` or `diff.mnemonicPrefix`, non-ASCII and spaced names
-included, where a secret in `café.py` went unseen. An apostrophe inside a
-double-quoted string no longer hides the pattern after it, and Astro
-components get the JavaScript patterns.
+A risky-pattern hint of `lynx secrets` prints its line with every string
+literal shown as `"..."` but a short word of the pattern itself (the
+`"sha1"` of a weak hash), a comment and a string left open at the end of
+the line cut, and any secret masked: a password written beside
+`verify=False`, in a comment after it or in the SQL string of a query came
+out in the text and JSON output. The history scan, the suspects and
+`change_risk` read every path whatever the user's `diff.noprefix` or
+`diff.mnemonicPrefix`, non-ASCII and spaced names included, where a secret
+in `café.py` went unseen and a changed file was named `w/file.py`. An
+apostrophe inside a double-quoted string no longer hides the pattern after
+it, and Astro components get the JavaScript patterns.
 
 `lynx ci` counts what each changed file had at the base, so a function of
 one class that gains a finding another class's namesake already had is new;
@@ -318,16 +336,21 @@ components are masked at the base as in the tree; a clone with no commit in
 common with the base leaves the findings unjudged and says why, instead of
 calling all of them new; and its temporary folder goes when it ends. The
 GitHub action edits only the comment its summary marks, does not fail on a
-pull request from a fork for lack of permissions, fetches the base and the
-history a shallow checkout lacks, and on a push compares with the commit
-the branch was at. The GitLab template quotes its arguments.
+pull request from a fork for lack of permissions, compares a pull request
+with the base commit its event names and fetches it only when the checkout
+lacks it, completes the history of a shallow checkout, on a push compares
+with the commit the branch was at, writes its reports in the runner's
+temporary folder instead
+of the checkout, and passes its inputs to the shell as variables. The
+GitLab template quotes its arguments.
 
 Runtime evidence: a log or a Markdown file ending its lines in numbers is
 no collapsed-stack profile; a speedscope close event without its open does
 not stop the import; the last sample of a `.cpuprofile` lasts until the
 profile's end, once, and a negative delta is no time; and a .NET frame with
-generic arguments or arity (`Pool<Item>.Rent`, ``Pool`1.Rent``) finds its
-function.
+generic arguments or arity (`Pool<Item>.Rent`, ``Pool`1.Rent``), of a
+nested type, of an async method's state machine
+(`Loader+<LoadAsync>d__4.MoveNext`) or of a lambda finds its function.
 
 A component's commented-out `<script>` is no code, a `<script>` in an
 Astro front matter's string opens nothing, a front matter after a byte
@@ -335,33 +358,42 @@ order mark is read, and only Astro has one. A `</script>` in a string of the
 script still ends it, as the components' own compilers read it.
 
 The wiki lists what a file offers by its language's rule, read before the
-symbol's name: C# and Java need `public` (an interface's members are), Swift
-`public` or `open`, Rust `pub` (not `pub(crate)`), Go a capital, C no
-`static`; a parameter named `private` hides nothing, and a public member of
-a hidden type is hidden. The hotspot rank counts the commits of its window,
-not of all time, and a page is read only from a wiki made from the graph
-held.
+symbol's name: C# and Java need `public` (an interface's members are, but
+a `private` one), Swift `public` or `open`, Rust `pub` (not `pub(crate)`),
+Go a capital, C no `static`; a parameter named `private` hides nothing, and
+a public member of a hidden type is hidden. The hotspot rank counts the
+commits of its window, not of all time; a page is read only from a wiki
+made from the graph held; and LynxManager reads the history before it
+holds the graph, which a long first read held meanwhile.
 
 Extract method sees the names set by `++` and `--`, C#'s `out` and `ref`
 arguments, JavaScript destructuring, Rust's `let`, Go's `:=` and `var`,
-Kotlin's `val`, and reads what Python's `with x as y` enters.
+Kotlin's `val` and Python's `:=`, and reads what Python's `with x as y`
+enters.
 
 Vendor docs call a page deprecated only for its own API: "replaces the
 deprecated X", "unlike the obsolete X", a deprecated parameter, or one
 function of a module's page no longer mark the page; an `[Obsolete]`
-attribute in its signature does. MDN pages name their API from the address
-and the title, C++, Rust and PHP references (`::`, `->`, `$x`) are read, a
-comment at the end of a line is no reference, and a use tied by its
-member's name alone is no claim of drift.
+attribute in its signature does, and so do a note that lists the page's
+API among others ("The WebRequest, ... and WebClient classes are
+obsolete"), one that deprecates a whole module, "Marked obsolete", and a
+deprecated method whose next sentence speaks of overloads. MDN pages name
+their API from the address and the title, C++, Rust and PHP references
+(`::`, `->`, `$x`) are read, a comment at the end of a line is no
+reference, and a use tied by its member's name alone is no claim of drift.
 
 Coverage: a file outside the source no longer matches a source file by its
 name alone (a package's `Utils.cs` was merged onto the source's); a file at
 the source's top still does in the folder the other files put the CI's
-checkout in. Cobertura's one `<source>` tells two files of the same name
+checkout in, or, when every file is at the top, in the one folder two of
+them share. Cobertura's one `<source>` tells two files of the same name
 apart when the report comes from another machine; Unity's discovery takes
 the newest run of each mode, not every run kept; a file a checkout touched
 after the test run, with the content git's HEAD held then, keeps its
-coverage; and reports on two drives import.
+coverage, in a source that is a folder of its repository and in a fresh
+clone too (HEAD then is the latest commit made by the report's time), and a
+deleted file no longer drops the files after it; and reports on two drives
+import.
 
 `health(view='plans')` and its marks read the dead code before holding the
 graph, which the dead code holds only for the part that reads it: the read
@@ -372,15 +404,19 @@ which it did not.
 The suspects keep each commit's words and identifiers instead of its text,
 so a check over thousands of commits fits in memory and does not split the
 same text again for every case; Node's `async` frames and `file://`
-addresses, .NET paths with spaces and Java frames are each read once.
+addresses, .NET paths with spaces and Java frames are each read once. Their
+words are read in any alphabet: "visibilità" lost its last letter and "più"
+was dropped from an Italian symptom or commit, and `MAX_SIZE` kept only
+"size".
 
 `graph_query(operation='flows', depth=1)` follows one call, where any depth
 under 2 gave five: the depth now defaults to 0, each operation's own
 default. A rule's `**/internal/**` matches `internal/` at the top, and the
 map marks a broken rule between groups of loose files and groups by name.
 `history` reads with `update=False` before any update; the Italian fix
-words leave out "rotta" and "rotte", which are also routes; and a store
-relabeled for another language is relabeled in one transaction.
+words leave out "rotta" and "rotte", which are also routes; a store
+relabeled for another language is relabeled in one transaction; and
+`"it"` and `"en,it"`, one rule, are one key in the store.
 
 ## 1.14.0 - 2026-12-01
 
