@@ -15,8 +15,9 @@ This module reads those files, with no engine running and no model:
   with the GUID of their script (`m_Script: {fileID: 11500000, guid: ...}`)
   and the GameObject they sit on, whose `m_Name` names it.
 - Godot: every `.tscn` / `.tres` lists its scripts as `ext_resource`, the
-  nodes they are attached to, and its `[connection]` lines, each naming the
-  method a signal calls on the node it is connected to.
+  nodes or resources they are attached to, the scenes it instances, and its
+  `[connection]` lines, each naming the method a signal calls on the node it
+  is connected to, which may sit inside an instanced scene.
 
 And the names an engine calls by itself: Unity's messages (`Awake`,
 `Update`, `OnTriggerEnter`...) and Godot's callbacks (`_ready`, `_process`).
@@ -25,7 +26,8 @@ from __future__ import annotations
 
 import os
 import re
-from typing import Iterable, Optional
+import shlex
+from typing import Iterable, NamedTuple, Optional
 
 UNITY_MESSAGES = frozenset({
     "Awake", "Start", "Update", "FixedUpdate", "LateUpdate", "OnEnable", "OnDisable", "OnDestroy",
@@ -70,10 +72,6 @@ _DOC = re.compile(r"^--- !u!(\d+) &(-?\d+)", re.M)
 _SCRIPT = re.compile(r"m_Script:\s*\{fileID:\s*11500000,\s*guid:\s*([0-9a-fA-F]{32})")
 _GAMEOBJECT = re.compile(r"m_GameObject:\s*\{fileID:\s*(-?\d+)\}")
 _NAME = re.compile(r"^[ \t]*m_Name:[ \t]*(.*)$", re.M)
-_EXT = re.compile(r'^\[ext_resource\b([^\]]*)\]', re.M)
-_ATTR = re.compile(r'(\w+)\s*=\s*(?:"([^"]*)"|([^\s\]]+))')
-_SECTION = re.compile(r'^\[(node|connection|sub_resource|resource|gd_scene|gd_resource)\b([^\]]*)\]', re.M)
-_SCRIPT_PROP = re.compile(r'^script\s*=\s*ExtResource\(\s*"?([^")\s]+)"?\s*\)', re.M)
 
 
 def _rel(path: str, root: str) -> Optional[str]:
@@ -142,46 +140,122 @@ def unity_uses(text: str, scripts: dict) -> list:
     return out
 
 
-def _attrs(text: str) -> dict:
-    return {m.group(1): (m.group(2) if m.group(2) is not None else m.group(3)) for m in _ATTR.finditer(text)}
+_TSCN_SECTIONS = frozenset({"gd_scene", "gd_resource", "ext_resource", "sub_resource", "resource", "node",
+                            "connection", "editable"})
 
 
-def godot_uses(text: str, scene_path: str, root: str) -> tuple:
-    """([(script rel, node name)], {script rel: {handler method names}}) of a
-    Godot scene or resource."""
-    project = os.path.dirname(scene_path)
-    while project and not os.path.exists(os.path.join(project, "project.godot")):
-        parent = os.path.dirname(project)
-        if parent == project:
-            project = os.path.dirname(scene_path)
-            break
-        project = parent
-    ext = {}
-    for m in _EXT.finditer(text):
-        a = _attrs(m.group(1))
-        path = a.get("path") or ""
-        if path.startswith("res://") and path.lower().endswith((".gd", ".cs")):
-            rel = _rel(os.path.join(project, path[len("res://"):]), root)
-            if rel:
-                ext[a.get("id", "")] = rel
-    sections = list(_SECTION.finditer(text))
-    node_script: dict = {}   # node path -> script rel
-    uses, handlers = [], {}
-    for i, m in enumerate(sections):
-        body = text[m.end():sections[i + 1].start() if i + 1 < len(sections) else len(text)]
-        a = _attrs(m.group(2))
-        if m.group(1) == "node":
-            name, parent = a.get("name", ""), a.get("parent")
-            path = "." if parent is None else (name if parent == "." else f"{parent}/{name}")
-            s = _SCRIPT_PROP.search(body)
-            if s and s.group(1) in ext:
-                node_script[path] = ext[s.group(1)]
-                uses.append((ext[s.group(1)], name))
-        elif m.group(1) == "connection":
-            target = node_script.get(a.get("to", ""))
-            if target and a.get("method"):
-                handlers.setdefault(target, set()).add(a["method"])
-    return uses, handlers
+def _tscn_header(line: str) -> tuple:
+    """`[node name="Hud" parent="."]` -> ("node", {"name": "Hud", "parent": "."}).
+    The fields are shell-like words: quoted values may hold spaces, and
+    `id=1` or `instance=ExtResource("3")` need no quotes."""
+    try:
+        words = shlex.split(line.strip()[1:-1])
+    except ValueError:  # an unbalanced quote: the header is not read
+        return "", {}
+    if not words:
+        return "", {}
+    return words[0], dict(w.split("=", 1) for w in words[1:] if "=" in w)
+
+
+def _resource_ref(value: str) -> Optional[str]:
+    """`ExtResource("1_pl")` (Godot 4) or `ExtResource( 1 )` (Godot 3) -> its id."""
+    value = value.strip()
+    if not (value.startswith("ExtResource(") and value.endswith(")")):
+        return None
+    return value[len("ExtResource("):-1].strip().strip("\"'") or None
+
+
+def _godot_project(scene_path: str) -> str:
+    """The folder of the project.godot above a scene, where `res://` points;
+    the scene's own folder when there is none."""
+    folder = os.path.dirname(scene_path)
+    while True:
+        if os.path.exists(os.path.join(folder, "project.godot")):
+            return folder
+        up = os.path.dirname(folder)
+        if up == folder:
+            return os.path.dirname(scene_path)
+        folder = up
+
+
+class GodotFile(NamedTuple):
+    """What one `.tscn` or `.tres` says, its paths relative to the source."""
+    uses: list       # [(script rel, the node, resource or file that carries it)]
+    attached: dict   # node path from the scene root -> script rel
+    instances: dict  # node path -> rel of the scene instanced there
+    links: list      # [(node path a signal is connected to, method name)]
+
+
+def read_godot(text: str, file_path: str, root: str) -> GodotFile:
+    """A Godot scene or resource, read line by line: a `[...]` header opens a
+    section, and a `script = ExtResource(...)` line in it attaches a script,
+    to a node, to the file's own resource (`.tres`) or to an embedded one."""
+    project = _godot_project(file_path)
+    stem = os.path.splitext(os.path.basename(file_path))[0]
+    scripts: dict = {}      # ext_resource id -> script rel
+    scenes: dict = {}       # ext_resource id -> scene rel
+    out = GodotFile([], {}, {}, [])
+    owner = None            # (node path or None, name) of the section whose lines follow
+    for raw in text.splitlines():
+        line = raw.strip()
+        kind, fields = _tscn_header(line) if line.startswith("[") and line.endswith("]") else ("", {})
+        if kind in _TSCN_SECTIONS:  # not a line of a value written over several lines
+            owner = None
+            if kind == "ext_resource":
+                res = fields.get("path", "")
+                rel = _rel(os.path.join(project, res[len("res://"):]), root) if res.startswith("res://") else None
+                ext = os.path.splitext(res)[1].lower()
+                if rel and ext in (".gd", ".cs"):
+                    scripts[fields.get("id", "")] = rel
+                elif rel and ext in (".tscn", ".scn"):
+                    scenes[fields.get("id", "")] = rel
+            elif kind == "node":
+                # A NodePath from the root: the root is ".", its children
+                # their name, the others their parent's path and their name.
+                name = fields.get("name", "")
+                path = "." if "parent" not in fields else "/".join(
+                    p for p in (fields["parent"], name) if p != ".")
+                owner = (path, name)
+                inner = scenes.get(_resource_ref(fields.get("instance", "")) or "")
+                if inner:
+                    out.instances[path] = inner
+            elif kind == "resource":
+                owner = (None, stem)
+            elif kind == "sub_resource":
+                owner = (None, f"{stem}::{fields.get('id', '')}")
+            elif kind == "connection":
+                out.links.append((fields.get("to", ""), fields.get("method", "")))
+        elif owner is not None and line.partition("=")[0].strip() == "script":
+            script = scripts.get(_resource_ref(line.partition("=")[2]) or "")
+            if script:
+                if owner[0] is not None:
+                    out.attached[owner[0]] = script
+                out.uses.append((script, owner[1]))
+    return out
+
+
+def _godot_script_at(files: dict, scene: str, path: str, depth: int = 0) -> Optional[str]:
+    """The script of the node at `path` in `scene`, looking into the scenes
+    instanced there: in main.tscn, `Enemy/Sprite` is `Sprite` of the
+    enemy.tscn instanced as `Enemy`, and `Enemy` is that scene's root."""
+    f = files.get(scene)
+    if f is None or depth > 16:  # a scene instancing itself, through others
+        return None
+    if path in f.attached:
+        return f.attached[path]
+    for at, inner in f.instances.items():
+        if at == path:
+            rest = "."
+        elif at == ".":  # an inherited scene: its nodes are the base's
+            rest = path
+        elif path.startswith(at + "/"):
+            rest = path[len(at) + 1:]
+        else:
+            continue
+        got = _godot_script_at(files, inner, rest, depth + 1)
+        if got:
+            return got
+    return None
 
 
 def engine_index(root: str, ignored: Iterable[str] = ()) -> dict:
@@ -193,6 +267,7 @@ def engine_index(root: str, ignored: Iterable[str] = ()) -> dict:
     unity = _walk(root, UNITY_ASSETS, ignored)
     godot = _walk(root, GODOT_SCENES, ignored)
     scripts = unity_scripts(root, ignored) if unity else {}
+    godot_files: dict = {}
     for path in unity + godot:
         try:
             if os.path.getsize(path) > MAX_BYTES:
@@ -210,12 +285,18 @@ def engine_index(root: str, ignored: Iterable[str] = ()) -> dict:
                 continue
             found = unity_uses(text, scripts)
         else:
-            found, handlers = godot_uses(text, path, root)
-            for script, methods in handlers.items():
-                out["handlers"].setdefault(script, set()).update(methods)
+            godot_files[rel] = read_godot(text, path, root)
+            found = godot_files[rel].uses
         for script, name in found:
             entry = (rel, name)
             lst = out["scripts"].setdefault(script, [])
             if entry not in lst:
                 lst.append(entry)
+    # A signal calls its method on the script of the node it is connected to,
+    # which may come from another scene instanced there: all are read first.
+    for rel, f in godot_files.items():
+        for target, method in f.links:
+            script = _godot_script_at(godot_files, rel, target) if method else None
+            if script:
+                out["handlers"].setdefault(script, set()).add(method)
     return out

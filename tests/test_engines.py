@@ -134,6 +134,39 @@ def test_godot_scenes_attach_scripts_and_call_handlers_by_name(tmp_path):
                                "game/scripts/panel.gd": {"_on_shown"}}, "a node under another: its path"
 
 
+def test_godot_resources_instanced_scenes_and_the_godot_3_format(tmp_path):
+    _write(tmp_path, {
+        "project.godot": "[application]\n",
+        "items/item.gd": "extends Resource\nclass_name ItemData\n",
+        "items/sword.tres": ('[gd_resource type="Resource" script_class="ItemData" load_steps=2 format=3]\n\n'
+                             '[ext_resource type="Script" path="res://items/item.gd" id="1_it"]\n\n'
+                             '[resource]\nscript = ExtResource("1_it")\nname = "Sword"\n'),
+        "enemy/enemy.tscn": ('[gd_scene load_steps=3 format=2]\n\n'
+                             '[ext_resource path="res://enemy/enemy.gd" type="Script" id=1]\n'
+                             '[ext_resource path="res://enemy/eye.gd" type="Script" id=2]\n\n'
+                             '[node name="Enemy Root" type="Area2D"]\ntags = [\n["boss"]\n]\n'
+                             'script = ExtResource( 1 )\n\n'
+                             '[node name="Eye" type="Sprite" parent="."]\nscript = ExtResource( 2 )\n'),
+        "levels/level.tscn": ('[gd_scene format=3]\n\n'
+                              '[ext_resource type="PackedScene" path="res://enemy/enemy.tscn" id="1_en"]\n\n'
+                              '[node name="Level" type="Node2D"]\n\n'
+                              '[node name="Boss" parent="." instance=ExtResource("1_en")]\n\n'
+                              '[node name="Timer" type="Timer" parent="."]\n\n'
+                              '[connection signal="timeout" from="Timer" to="Boss" method="_on_tick"]\n'
+                              '[connection signal="timeout" from="Timer" to="Boss/Eye" method="_on_blink"]\n'),
+        "levels/hard.tscn": ('[gd_scene format=3]\n\n'
+                             '[ext_resource type="PackedScene" path="res://enemy/enemy.tscn" id="1_en"]\n\n'
+                             '[node name="Hard" instance=ExtResource("1_en")]\n\n'
+                             '[connection signal="area_entered" from="." to="Eye" method="_on_seen"]\n'),
+    })
+    idx = engines.engine_index(str(tmp_path))
+    assert idx["scripts"]["items/item.gd"] == [("items/sword.tres", "sword")], "a resource's own script"
+    assert idx["scripts"]["enemy/enemy.gd"] == [("enemy/enemy.tscn", "Enemy Root")], \
+        "Godot 3, a name with a space, a value over several lines"
+    assert idx["handlers"] == {"enemy/enemy.gd": {"_on_tick"}, "enemy/eye.gd": {"_on_blink", "_on_seen"}}, \
+        "a signal to an instanced scene, to a node inside it, and to a node of the scene a scene inherits"
+
+
 def test_engine_callbacks_are_named():
     assert {"Update", "OnTriggerEnter2D", "OnInspectorGUI", "_ready", "_physics_process", "_Ready"} <= \
         engines.ENGINE_CALLBACKS
