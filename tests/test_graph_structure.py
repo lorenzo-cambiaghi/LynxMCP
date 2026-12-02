@@ -157,6 +157,13 @@ def test_graph_query_answers_the_structure_operations(tmp_path):
     assert not query_graph(manager, "app", "flows", symbol="nowhere").ok
 
 
+def test_a_part_of_the_map_holds_its_own_folder_segment_by_segment():
+    from lynx.manager.ui.architecture import _under
+    assert _under("app/x.py", "app") and _under("app", "app") and _under("app/x.py", "app/")
+    assert not _under("apple.py", "app"), "a name that starts the same is another folder"
+    assert _under("x.py", ""), "the whole source"
+
+
 def test_the_map_marks_the_lines_that_break_a_rule(tmp_path):
     from fastapi.testclient import TestClient
     from lynx.manager.ui.app import create_app

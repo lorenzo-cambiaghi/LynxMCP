@@ -93,7 +93,10 @@ def _violations(G, root) -> dict:
 
 
 def _under(path: str, part: str) -> bool:
-    return not part or path == part or path.startswith(part + "/")
+    """Whether `path` is `part` or lies inside it, segment by segment (`app`
+    holds `app/x.py`, not `apple.py`); an empty part holds everything."""
+    segs = [s for s in part.split("/") if s]
+    return path.split("/")[:len(segs)] == segs
 
 
 def mark_rules(edges: list, pairs: dict, roll) -> None:
