@@ -44,12 +44,18 @@ FIX_WORDS = {
 }
 
 
+def _codes(language) -> list:
+    """`"en,it"` -> ["en", "it"], sorted (the same languages, one key)."""
+    return sorted({c.strip().lower() for c in str(language or "en").split(",") if c.strip()}) or ["en"]
+
+
 def fix_pattern(language: str = "en") -> "re.Pattern":
-    """The fix rule for a history written in `language` (ISO 639-1)."""
-    words = FIX_WORDS.get((language or "en").lower())
+    """The fix rule for a history written in `language`: ISO 639-1 codes,
+    several separated by commas; English always counts."""
+    words = [FIX_WORDS[c] for c in _codes(language) if c in FIX_WORDS]
     if not words:
         return FIX_MESSAGE
-    return re.compile(FIX_MESSAGE.pattern + rf"|\b({words})\b")
+    return re.compile(FIX_MESSAGE.pattern + rf"|\b({'|'.join(words)})\b")
 
 
 def history_for(source_config: dict, storage_dir) -> "GitHistory":
@@ -133,7 +139,7 @@ class GitHistory:
     def __init__(self, source_path, store_path, commit_language: str = "en"):
         self.source = os.path.normpath(os.path.abspath(str(source_path)))
         self.store_path = Path(store_path)
-        self.commit_language = (commit_language or "en").lower()
+        self.commit_language = ",".join(_codes(commit_language))
         self._fix = fix_pattern(self.commit_language)
         self._lock = threading.Lock()
         self._top = None

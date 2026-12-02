@@ -99,3 +99,11 @@ def test_the_suspects_check_tells_the_fixes_in_the_commits_language(tmp_path):
     assert not sp.check(str(root), sample=5)["ok"], "no English fix word"
     got = sp.check(str(root), sample=5, commit_language="it")
     assert got["ok"] and got["cases"] == 1
+
+
+def test_several_commit_languages_are_one_rule_in_any_order():
+    both = hs.fix_pattern("en,it")
+    assert both.search("correzione del totale") and both.search("fix: the total")
+    assert hs.fix_pattern("it,en").pattern == both.pattern
+    assert hs.GitHistory(".", "x.sqlite", commit_language="it, en").commit_language == "en,it", \
+        "one key in the store, whatever the order"

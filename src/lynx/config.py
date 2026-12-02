@@ -204,9 +204,10 @@ DEFAULT_LANGUAGE = {"code": "en", "comments": "en", "commits": "en"}
 
 def _language(name: str, raw: dict) -> dict:
     """`language`: what a codebase's code, comments and commit messages
-    are written in, as ISO 639-1 codes, English by default. The commits'
-    language adds its words to the rule that tells a fix commit
-    (lynx/history.py). Lynx tells the agent to write its
+    are written in, as ISO 639-1 codes, English by default; several are
+    separated by commas (`"en,it"`) and kept so, in their order, one
+    string. The commits' language adds its words to the rule that tells a
+    fix commit (lynx/history.py). Lynx tells the agent to write its
     search queries in the code's language whatever language the user writes
     in: on a private C# library, requests in Italian found the right file
     for none of the 65 that named no identifier, the same requests in
@@ -224,12 +225,21 @@ def _language(name: str, raw: dict) -> dict:
                       f"(only 'code', 'comments' and 'commits')")
     out = {}
     for key, default in DEFAULT_LANGUAGE.items():
-        value = str(lang.get(key, default)).strip().lower()
-        if not _LANGUAGE_CODE.match(value):
-            _config_error(f"source {name!r}: language.{key} must be a two-letter "
-                          f"ISO 639-1 code such as \"en\" or \"it\", got {lang.get(key)!r}")
-        out[key] = value
+        codes = []
+        for part in str(lang.get(key, default)).split(","):
+            code = part.strip().lower()
+            if not _LANGUAGE_CODE.match(code):
+                _config_error(f"source {name!r}: language.{key} must be two-letter ISO 639-1 codes such as "
+                              f"\"en\" or \"en,it\", got {lang.get(key)!r}")
+            if code not in codes:
+                codes.append(code)
+        out[key] = ",".join(codes)
     return out
+
+
+def language_codes(value) -> list:
+    """The codes of a `language` value: `"en,it"` -> ["en", "it"]."""
+    return [c.strip().lower() for c in str(value or "").split(",") if c.strip()]
 
 
 def _validate_codebase_source(name: str, raw: dict, base_dir: Path) -> dict:

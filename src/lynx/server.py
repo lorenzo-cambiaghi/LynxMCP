@@ -227,6 +227,12 @@ def language_name(code: str) -> str:
     return _LANGUAGE_NAMES.get(code, code)
 
 
+def language_names(value: str) -> str:
+    """A `language` value as words: `"en,it"` -> "English or Italian"."""
+    from .config import language_codes
+    return " or ".join(language_name(c) for c in language_codes(value)) or "English"
+
+
 def _language_note(manager) -> str:
     """The sentence that keeps the agent searching in the code's language.
 
@@ -240,16 +246,21 @@ def _language_note(manager) -> str:
              for name, b in manager.backends.items() if _is_codebase(b)}
     if not langs:
         return ""
-    codes = {lang["code"] for lang in langs.values()}
+    from .config import language_codes
+
+    def same(a, b):  # "en,it" and "it,en" are one setting
+        return sorted(language_codes(a)) == sorted(language_codes(b))
+
+    codes = {",".join(sorted(language_codes(lang["code"]))) for lang in langs.values()}
     if len(codes) == 1:
-        note = (f"Write the query in {language_name(codes.pop())}, the code's language, "
+        note = (f"Write the query in {language_names(codes.pop())}, the code's language, "
                 "whatever language the user writes in")
     else:
-        each = ", ".join(f"{n}: {language_name(lang['code'])}" for n, lang in langs.items())
+        each = ", ".join(f"{n}: {language_names(lang['code'])}" for n, lang in langs.items())
         note = f"Write the query in the code's language ({each}), whatever language the user writes in"
-    comments = [(n, lang["comments"]) for n, lang in langs.items() if lang["comments"] != lang["code"]]
+    comments = [(n, lang["comments"]) for n, lang in langs.items() if not same(lang["comments"], lang["code"])]
     if comments:
-        each = ", ".join(f"{language_name(c)} in {n}" for n, c in comments)
+        each = ", ".join(f"{language_names(c)} in {n}" for n, c in comments)
         note += f"; the comments ({each}) are found in their own language"
     return note + ". "
 
@@ -704,8 +715,9 @@ def _register_global_tools(mcp, manager):
             backend = manager.backends.get(status["name"])
             lang = getattr(backend, "source_config", {}).get("language") if backend else None
             if lang:
-                line += (f"\n      language: code {language_name(lang['code'])}, "
-                         f"comments {language_name(lang['comments'])}")
+                line += (f"\n      language: code {language_names(lang['code'])}, "
+                         f"comments {language_names(lang['comments'])}, "
+                         f"commits {language_names(lang.get('commits', 'en'))}")
             if status.get("drift_severity"):
                 line += f"\n      drift: {status['drift_severity'].upper()}"
             lines.append(line)

@@ -99,3 +99,15 @@ def test_mixed_sources_and_comments_are_named():
 def test_no_codebase_no_sentence():
     text = _instructions({"docs": _Backend(type_name="webdoc")})
     assert "Write the query" not in text
+
+
+def test_several_languages_separated_by_commas(tmp_path, capsys):
+    lang = _lang(_load(tmp_path, {"comments": "en, IT", "commits": "it,en,it"}))
+    assert lang == {"code": "en", "comments": "en,it", "commits": "it,en"}, "kept in order, once each"
+    with pytest.raises(SystemExit):
+        _load(tmp_path, {"commits": "en,italian"})
+    assert "two-letter" in capsys.readouterr().err
+    text = _instructions({"lib": _Backend({"code": "en,it", "comments": "en,it"})})
+    assert "Write the query in English or Italian, the code's language" in text
+    same = _instructions({"lib": _Backend({"code": "en,it", "comments": "it,en", "commits": "en"})})
+    assert "the comments" not in same, "the same languages in another order are the code's own"
