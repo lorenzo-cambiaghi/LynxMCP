@@ -171,7 +171,7 @@ the secrets, what `change_risk` says and, given a coverage report, the
 share of the changed lines the tests run. A finding counts as brought by
 the change when the changed file did not have it at the base, read from
 its content there with the same rules; one that was already there is
-listed as touched and fails nothing. `--fail-on secrets,findings,coverage`
+listed as touched and fails nothing. `--fail-on secrets,findings,coverage,rules`
 picks the gates that set the exit code. It writes SARIF for code scanning
 (`--sarif`), a GitLab Code Quality report (`--codequality`) and a Markdown
 summary for the pull request (`--summary`). The repository is now also a
@@ -268,7 +268,9 @@ native code, which the answer says.
 
 The language of the commits. A codebase source's `language` takes
 `commits` beside `code` and `comments`: the language its commit messages
-are written in. Its words for a fix join the English ones in the rule that
+are written in (several codes are separated by commas, as in `"en,it"`, and
+the same holds now for `code` and `comments`). Its words for a fix join the
+English ones in the rule that
 tells a fix commit (for Italian: correzione, corregge, difetto,
 regressione, guasto, rotto; words that as often mean something else, such
 as "corretto", stay out). `history`, `health`, `change_risk` and the
@@ -283,6 +285,102 @@ last 4,000 went from 6 to 81.
 Each thread parses with a tree-sitter parser of its own. The indexer, the
 graph and now the hook parse at the same time, and a parser holds the state
 of the parse it is in.
+
+### Fixed
+
+The graph names C and C++ functions. It took a function's name from a
+`name` field, which C and C++ do not have: every function of those
+languages was `<anonymous>`, and calls between them resolved only within a
+file. The name is read through the declarators now (`int *A::f(int)` is
+`f`). The findings read it the same way.
+
+The findings read every grammar of the graph. Kotlin and Objective-C
+functions keep their body in no `body` field and were skipped; Ruby's
+`if`, `while` and `rescue`, Kotlin's and Scala's `try`, Lua's `repeat` and
+Swift's `else if` and `catch { }` were not read as nesting or catches; Rust's
+`x?` and Swift's `try f()` are expressions, not levels; and the code inside
+a JavaScript template string was blanked with the string. Cached facts are
+read again.
+
+A risky-pattern hint of `lynx secrets` prints its line with the string
+literals outside the pattern shown as `"..."` and any secret on it masked: a
+password written beside `verify=False` came out in the text and JSON
+output. The history scan and the suspects read every path whatever the
+user's `diff.noprefix` or `diff.mnemonicPrefix`, non-ASCII and spaced names
+included, where a secret in `café.py` went unseen. An apostrophe inside a
+double-quoted string no longer hides the pattern after it, and Astro
+components get the JavaScript patterns.
+
+`lynx ci` counts what each changed file had at the base, so a function of
+one class that gains a finding another class's namesake already had is new;
+a block repeated in another file is new only in the lines the change wrote;
+components are masked at the base as in the tree; a clone with no commit in
+common with the base leaves the findings unjudged and says why, instead of
+calling all of them new; and its temporary folder goes when it ends. The
+GitHub action edits only the comment its summary marks, does not fail on a
+pull request from a fork for lack of permissions, fetches the base and the
+history a shallow checkout lacks, and on a push compares with the commit
+the branch was at. The GitLab template quotes its arguments.
+
+Runtime evidence: a log or a Markdown file ending its lines in numbers is
+no collapsed-stack profile; a speedscope close event without its open does
+not stop the import; the last sample of a `.cpuprofile` lasts until the
+profile's end, once, and a negative delta is no time; and a .NET frame with
+generic arguments or arity (`Pool<Item>.Rent`, ``Pool`1.Rent``) finds its
+function.
+
+A component's commented-out `<script>` is no code, a `<script>` in an
+Astro front matter's string opens nothing, a front matter after a byte
+order mark is read, and only Astro has one. A `</script>` in a string of the
+script still ends it, as the components' own compilers read it.
+
+The wiki lists what a file offers by its language's rule, read before the
+symbol's name: C# and Java need `public` (an interface's members are), Swift
+`public` or `open`, Rust `pub` (not `pub(crate)`), Go a capital, C no
+`static`; a parameter named `private` hides nothing, and a public member of
+a hidden type is hidden. The hotspot rank counts the commits of its window,
+not of all time, and a page is read only from a wiki made from the graph
+held.
+
+Extract method sees the names set by `++` and `--`, C#'s `out` and `ref`
+arguments, JavaScript destructuring, Rust's `let`, Go's `:=` and `var`,
+Kotlin's `val`, and reads what Python's `with x as y` enters.
+
+Vendor docs call a page deprecated only for its own API: "replaces the
+deprecated X", "unlike the obsolete X", a deprecated parameter, or one
+function of a module's page no longer mark the page; an `[Obsolete]`
+attribute in its signature does. MDN pages name their API from the address
+and the title, C++, Rust and PHP references (`::`, `->`, `$x`) are read, a
+comment at the end of a line is no reference, and a use tied by its
+member's name alone is no claim of drift.
+
+Coverage: a file outside the source no longer matches a source file by its
+name alone (a package's `Utils.cs` was merged onto the source's); a file at
+the source's top still does in the folder the other files put the CI's
+checkout in. Cobertura's one `<source>` tells two files of the same name
+apart when the report comes from another machine; Unity's discovery takes
+the newest run of each mode, not every run kept; a file a checkout touched
+after the test run, with the content git's HEAD held then, keeps its
+coverage; and reports on two drives import.
+
+`health(view='plans')` and its marks read the dead code before holding the
+graph, which the dead code holds only for the part that reads it: the read
+of every file (tens of seconds on a large library) held the watcher and the
+map meanwhile. The `dead_code` tool holds the graph while it reads it,
+which it did not.
+
+The suspects keep each commit's words and identifiers instead of its text,
+so a check over thousands of commits fits in memory and does not split the
+same text again for every case; Node's `async` frames and `file://`
+addresses, .NET paths with spaces and Java frames are each read once.
+
+`graph_query(operation='flows', depth=1)` follows one call, where any depth
+under 2 gave five: the depth now defaults to 0, each operation's own
+default. A rule's `**/internal/**` matches `internal/` at the top, and the
+map marks a broken rule between groups of loose files and groups by name.
+`history` reads with `update=False` before any update; the Italian fix
+words leave out "rotta" and "rotte", which are also routes; and a store
+relabeled for another language is relabeled in one transaction.
 
 ## 1.14.0 - 2026-12-01
 
