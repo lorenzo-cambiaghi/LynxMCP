@@ -171,8 +171,11 @@ commits took 4 seconds; on a library of 8,673 files the tree took 12.
 
 Checks in CI. `lynx ci` runs in a CI job with no index, no model and no
 configuration: it builds the graph and reads the history into a folder of
-its own (`--storage` keeps it between runs), takes the base branch from
-GitHub's or GitLab's variables, and reports the findings the change brings,
+its own (`--storage` keeps it between runs), takes what the change starts
+from in GitHub's or GitLab's variables (the base commit a pull or merge
+request names, by its hash when the clone has it, else the branch it goes
+into; on a push, the commit before it), and reports the findings the change
+brings,
 the secrets, what `change_risk` says and, given a coverage report, the
 share of the changed lines the tests run. A finding counts as brought by
 the change when the changed file did not have it at the base, read from
