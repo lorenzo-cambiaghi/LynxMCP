@@ -638,8 +638,8 @@ def _build_parser() -> argparse.ArgumentParser:
              "(calls | imports | imports_from | contains | inherits).",
     )
     sp_graph_query.add_argument(
-        "--depth", type=int, default=1,
-        help="For --op neighbors: hops to traverse (default 1).",
+        "--depth", type=int, default=0,
+        help="For --op neighbors: hops to traverse (default 1); for --op flows: calls to follow (default 5).",
     )
     sp_graph_query.add_argument(
         "--limit", type=int, default=50,

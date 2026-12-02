@@ -110,3 +110,18 @@ def test_every_grammar_counts_its_forks_and_not_its_defaults(ext, tmp_path):
     if res is None:
         pytest.skip(f"no grammar for {ext}")
     assert [n.get("branches") for n in res["nodes"] if n.get("kind") == "function"] == [want]
+
+
+@pytest.mark.parametrize("name, src", [
+    ("mod.c", "void f(void) { g(); }\nstatic int *h(int a) { f(); return 0; }\n"),
+    ("mod.cpp", "int A::m(int x) { return x; }\nint& r() { static int v; return v; }\n"
+                "class B { void in() { r(); } };\n"),
+])
+def test_c_and_cpp_functions_are_named_through_their_declarators(tmp_path, name, src):
+    from lynx.graph.extractor import extract_file
+    path = tmp_path / name
+    path.write_text(src, encoding="utf-8")
+    got = extract_file(str(path), src)
+    labels = sorted(n["label"] for n in got["nodes"] if n.get("kind") == "function" or n.get("type") == "function")
+    assert labels == (["f", "h"] if name == "mod.c" else ["B.in", "m", "r"])
+    assert len([e for e in got["edges"] if e["relation"] == "calls"]) == 1, "the call finds its function by name"

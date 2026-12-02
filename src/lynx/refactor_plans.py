@@ -40,7 +40,14 @@ _MEMBER_KINDS = ("attribute", "member_access", "member_expression", "field_acces
 _SELF = (b"self", b"this")
 _CTOR_NAMES = {"__init__", "constructor", "init", "_init", "__new__"}
 _WRITE_PARENTS = ("assignment", "augmented_assignment", "declarator", "for_statement", "for_in_statement",
-                  "foreach_statement", "enhanced_for_statement", "parameter", "with_item", "pattern")
+                  "foreach_statement", "enhanced_for_statement", "parameter", "with_item", "pattern",
+                  "let_declaration", "short_var_declaration", "var_spec")
+# A name set and read in place: `count++`, `--k` (JS, C#, Kotlin, Go).
+_STEP_PARENTS = ("update_expression", "postfix_unary_expression", "prefix_unary_expression", "unary_expression",
+                 "inc_statement", "dec_statement")
+# What names a local: JS's `{ alpha }` in a pattern (set) or an object (read).
+_NAME_TYPES = frozenset({"identifier", "simple_identifier", "shorthand_property_identifier_pattern",
+                         "shorthand_property_identifier"})
 
 
 def _label_tail(label: str) -> str:
@@ -443,12 +450,27 @@ def remove_dead(dead: dict) -> list:
 # extract method
 # ----------------------------------------------------------------------
 
+def _steps(p) -> bool:
+    return p.type in _STEP_PARENTS and any(c.type in ("++", "--") for c in p.children)
+
+
 def _is_write(n) -> bool:
     p = n.parent
     if p is None:
         return False
     if p.type.endswith("parameters") or p.type.endswith("parameter_list"):
         return True  # a plain parameter: `def f(a, b)`
+    if _steps(p):
+        return True
+    if p.type == "as_pattern":
+        return False  # Python `with ctx as fh`: ctx is read, fh sits in the alias
+    if p.type in ("variable_declaration", "declaration_expression"):
+        return p.child_by_field_name("type") != n  # Kotlin `val h`, C# `out var v`
+    if p.type == "argument" and any(c.type in ("out", "ref") for c in p.children):
+        return True  # C# `F(out x)`, `F(ref x)`
+    if p.type == "expression_list" and p.parent is not None and p.parent.child_by_field_name("left") == p \
+            and any(k in p.parent.type for k in _WRITE_PARENTS):
+        return True  # Go `a, b := ...`, `a, b = ...`
     if any(k in p.type for k in _WRITE_PARENTS):
         left = p.child_by_field_name("left") or p.child_by_field_name("name") or p.child_by_field_name("pattern")
         if left is None:
@@ -463,6 +485,10 @@ def _also_read(n) -> bool:
     p = n.parent
     if p is None:
         return False
+    if _steps(p):
+        return True
+    if p.type == "argument":
+        return any(c.type == "ref" for c in p.children)  # C# `ref x` passes it in; `out x` does not
     op = p.child_by_field_name("operator")
     return op is not None and op.text not in (b"=", b":=")
 
@@ -474,6 +500,32 @@ def _is_member_name(n) -> bool:
     return p.named_child_count > 1 and p.named_children[0] != n
 
 
+def block_io(fn, a: int, z: int, fn_types) -> tuple:
+    """(inputs, outputs) of the bytes a..z of a function: the names the
+    block reads that were set before it, and the names it sets that are
+    read after it."""
+    before, reads_in, writes_in, reads_after = set(), set(), set(), set()
+    for n in _walk(fn, fn_types):  # a function inside it has names of its own
+        if n.type not in _NAME_TYPES or _is_member_name(n):
+            continue
+        name = _text(n)
+        if _is_write(n):
+            if n.start_byte < a:
+                before.add(name)
+            elif n.start_byte < z:
+                writes_in.add(name)
+            if not _also_read(n):
+                continue
+        if n.start_byte < a:
+            continue
+        if a <= n.start_byte < z:
+            reads_in.add(name)
+        elif n.start_byte >= z:
+            reads_after.add(name)
+    receiver = {"self", "cls", "this"}  # comes along when the new function is a method of the same class
+    return sorted((reads_in & before) - receiver), sorted((writes_in & reads_after) - receiver)
+
+
 def extract_method(G, root: str, f: dict, view: dict, ctx: dict) -> Optional[dict]:
     e = view["files"].get(f["path"]) or {}
     lang = e.get("lang")
@@ -482,8 +534,9 @@ def extract_method(G, root: str, f: dict, view: dict, ctx: dict) -> Optional[dic
         src, tree = _parse(e["abs"], lang)
     except (OSError, KeyError, ValueError):
         return None
+    from .findings import _body
     fn = _node_at(tree, fn_types, f["line"])
-    body = fn.child_by_field_name("body") if fn is not None else None
+    body = _body(fn) if fn is not None else None
     if body is None:
         return None
     # A function or class defined inside it is no block to extract: it is
@@ -517,27 +570,7 @@ def extract_method(G, root: str, f: dict, view: dict, ctx: dict) -> Optional[dic
         return None
     n_lines, block = best
     a, z = block[0].start_byte, block[-1].end_byte
-    before, reads_in, writes_in, reads_after = set(), set(), set(), set()
-    for n in _walk(fn, fn_types):  # a function inside it has names of its own
-        if n.type != "identifier" or _is_member_name(n):
-            continue
-        name = _text(n)
-        if _is_write(n):
-            if n.start_byte < a:
-                before.add(name)
-            elif n.start_byte < z:
-                writes_in.add(name)
-            if not _also_read(n):
-                continue
-        if n.start_byte < a:
-            continue
-        if a <= n.start_byte < z:
-            reads_in.add(name)
-        elif n.start_byte >= z:
-            reads_after.add(name)
-    receiver = {"self", "cls", "this"}  # comes along when the new function is a method of the same class
-    inputs = sorted((reads_in & before) - receiver)
-    outputs = sorted((writes_in & reads_after) - receiver)
+    inputs, outputs = block_io(fn, a, z, fn_types)
     lead = None
     for c in body.named_children:
         if "comment" in c.type and c.end_byte <= a:

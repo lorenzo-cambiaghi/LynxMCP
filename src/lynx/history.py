@@ -40,7 +40,8 @@ FIX_MESSAGE = re.compile(r"(?i)(^(fix|hotfix|bugfix)(\([^)]*\))?!?:)|\b(fix|fixe
 # stay out: Italian "corretto" is as often "right" as "corrected", and
 # "risolti" is as often a merge's conflicts as a bug.
 FIX_WORDS = {
-    "it": r"correzion[ei]|corregg\w*|difett[oi]|regression[ei]|guast[oaie]|rott[oaie]",
+    # "rotta" and "rotte" are also a ship's course and routes: the masculine forms only.
+    "it": r"correzion[ei]|corregg\w*|difett[oi]|regression[ei]|guast[oaie]|rott[oi]",
 }
 
 
@@ -94,6 +95,20 @@ def unquote_git_path(p: str) -> str:
         out += c.encode("utf-8")
         i += 1
     return out.decode("utf-8", errors="replace")
+
+
+# A diff read line by line names its files with these prefixes whatever the
+# user's diff.noprefix or diff.mnemonicPrefix say.
+DIFF_PREFIXES = ("--src-prefix=a/", "--dst-prefix=b/")
+
+
+def diff_header_path(rest: str, side: str) -> "str | None":
+    """The path of a `--- ` or `+++ ` line of a diff made with
+    DIFF_PREFIXES (`rest` is what follows the marker, `side` "a" or "b"):
+    unquoted, without the tab git writes after a name with a space, without
+    its prefix; None for /dev/null."""
+    p = unquote_git_path(rest.rstrip("\t"))
+    return p[2:] if p.startswith(side + "/") else None
 
 
 def _rename(path: str):
@@ -198,11 +213,19 @@ class GitHistory:
         held = self._meta(db, "fix_lang") or "en"
         if held == self.commit_language:
             return
-        with db:
-            rows = db.execute("SELECT id, subject FROM commits").fetchall()
-            db.executemany("UPDATE commits SET fix = ? WHERE id = ?",
-                           [(1 if self._fix.search(s or "") else 0, i) for i, s in rows])
-            db.execute("INSERT OR REPLACE INTO meta VALUES ('fix_lang', ?)", (self.commit_language,))
+        # One writer at a time, the language read again inside: another
+        # process may have relabeled the store meanwhile.
+        db.execute("BEGIN IMMEDIATE")
+        try:
+            if (self._meta(db, "fix_lang") or "en") != self.commit_language:
+                rows = db.execute("SELECT id, subject FROM commits").fetchall()
+                db.executemany("UPDATE commits SET fix = ? WHERE id = ?",
+                               [(1 if self._fix.search(s or "") else 0, i) for i, s in rows])
+                db.execute("INSERT OR REPLACE INTO meta VALUES ('fix_lang', ?)", (self.commit_language,))
+            db.commit()
+        except BaseException:
+            db.rollback()
+            raise
 
     def _meta(self, db, key):
         row = db.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
@@ -324,6 +347,7 @@ class GitHistory:
     def _target(self, target: str):
         """The repository path of a source-relative target, and whether it
         is a folder ('' or '.' is the whole source)."""
+        self._locate()  # a read with update=False may come first
         t = (target or "").replace("\\", "/").strip("/")
         if t in ("", "."):
             return self._prefix.rstrip("/"), True

@@ -124,3 +124,37 @@ def test_change_risk_names_a_secret_in_the_lines_a_change_adds(tmp_path):
     out = assess(str(root))
     assert [(s["rule"], s["line"]) for s in out["secrets"]] == [("google_api_key", 2)], \
         "the line the change adds, not the one it found there"
+
+
+def test_a_risky_hint_never_prints_a_literal_or_a_secret_of_its_line():
+    line = f'requests.get(url, verify=False, auth=("svc", "{PASSWORD}"))\nx = hashlib.new("sha1")\n'
+    got = ss.risky_text(line, "app.py")
+    assert [r["rule"] for r in got] == ["tls_unchecked", "weak_hash"]
+    assert PASSWORD not in json.dumps(got) and '"..."' in got[0]["code"]
+    assert '"sha1"' in got[1]["code"], "the pattern's own literal stays, it is what the hint is about"
+    secret = f"requests.get(u + {GH}, verify=False)\n"
+    assert GH not in json.dumps(ss.risky_text(secret, "app.py")), "a secret outside a literal is masked"
+
+
+def test_an_apostrophe_in_a_double_quoted_string_opens_nothing():
+    assert [r["rule"] for r in ss.risky_text('msg = "don\'t"; data = pickle.loads(blob)\n', "a.py")] == \
+        ["unsafe_deserialization"]
+    assert ss.risky_text("help = \"it's not: pickle.loads(blob)\"\n", "a.py") == []
+    assert [r["rule"] for r in ss.risky_text("box.innerHTML = html;\n", "Card.astro")] == ["html_from_strings"]
+
+
+@needs_git
+@pytest.mark.parametrize("config", [(), ("diff.noprefix", "true"), ("diff.mnemonicPrefix", "true")])
+def test_the_history_reads_every_path_whatever_the_diff_settings(tmp_path, config):
+    root = tmp_path / "repo"
+    root.mkdir()
+    _git(root, "init", "-q", "-b", "main")
+    if config:
+        _git(root, "config", *config)
+    (root / "café.py").write_text(f"KEY = '{STRIPE}'\n", encoding="utf-8")
+    (root / "with space.py").write_text(f"aws = '{AWS}'\n", encoding="utf-8")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "start")
+    got = ss.scan_history(str(root))
+    assert sorted((s["rule"], s["path"]) for s in got["secrets"]) == \
+        [("aws_access_key", "with space.py"), ("stripe_key", "café.py")]

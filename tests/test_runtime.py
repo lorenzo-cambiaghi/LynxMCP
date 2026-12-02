@@ -128,3 +128,35 @@ def test_the_command_imports_shows_and_clears(tmp_path, capsys):
     capsys.readouterr()
     assert cli.main(["runtime", "--config", str(cfg)]) == 0
     assert "no runtime evidence" in capsys.readouterr().out
+
+
+def test_odd_inputs_are_no_profile_no_crash_and_no_time_counted_twice(tmp_path):
+    for name, text in {"run.log": "2026-12-01 INFO request completed 42\n2026-12-01 INFO done 7\n",
+                       "notes.md": "# Report\nTotal items 5\n"}.items():
+        (tmp_path / name).write_text(text, encoding="utf-8")
+        assert rt.detect(str(tmp_path / name)) is None, name
+    (tmp_path / "s.txt").write_text("main;run 3\nmain 1\n", encoding="utf-8")
+    assert rt.detect(str(tmp_path / "s.txt")) == "collapsed"
+    stray = {"$schema": "https://www.speedscope.app/file-format-schema.json",
+             "shared": {"frames": [{"name": "a"}, {"name": "b"}]},
+             "profiles": [{"type": "evented", "unit": "milliseconds", "startValue": 0, "endValue": 9,
+                           "events": [{"type": "O", "frame": 0, "at": 0}, {"type": "C", "frame": 0, "at": 5},
+                                      {"type": "O", "frame": 1, "at": 6}, {"type": "C", "frame": 0, "at": 7}]}]}
+    assert rt.read_speedscope(json.dumps(stray))["frames"][("a", None, None)][1] == 5
+    cpu = {"nodes": [{"id": 1, "callFrame": {"functionName": "(root)"}, "children": [2]},
+                     {"id": 2, "callFrame": {"functionName": "f"}}],
+           "startTime": 0, "endTime": 3500, "samples": [2, 2, 1], "timeDeltas": [0, 1000, -500]}
+    got = rt.read_cpuprofile(json.dumps(cpu))["frames"]
+    assert got[("f", None, None)][0] == pytest.approx(1.0), "1 ms, then a negative delta: no time"
+    assert got[("(root)", None, None)][0] == pytest.approx(3.0), "the last sample: until the end, once"
+
+
+def test_a_dotnet_frame_with_generics_finds_its_function():
+    assert rt.frame_name("MyNs.Pool<Item>.Rent(Int32 x)") == "MyNs.Pool.Rent"
+    assert rt.frame_name("App!MyNs.Pool`1.Rent()") == "MyNs.Pool.Rent"
+    assert rt.frame_name("Map<string, List<int>>::Get") == "Map.Get"
+
+
+def test_tie_reads_the_frame_as_frame_name_does(tmp_path):
+    fns = rt.Functions(_graph(tmp_path), str(tmp_path))
+    assert fns.tie("App!App.Pool<Item>.rent(Int32 n)", None, None)[2] == "Pool.rent"

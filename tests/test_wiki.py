@@ -122,3 +122,39 @@ def test_a_page_asks_the_history_store_without_running_git(tmp_path, monkeypatch
     _root, _layer, w = _wiki(tmp_path)
     monkeypatch.setattr(GitHistory, "update", lambda self: (_ for _ in ()).throw(AssertionError("git again")))
     assert w.page("app/price.py")["history"]["commits"] == 1
+
+
+@pytest.mark.parametrize("lang, name, prefix, inside, public", [
+    ("c_sharp", "Pay", "void ", False, False), ("c_sharp", "Pay", "public void ", False, True),
+    ("c_sharp", "Pay", "void ", True, True), ("java", "run", "void ", False, False),
+    ("go", "unexported", "func ", False, False), ("go", "Exported", "func ", False, True),
+    ("rust", "f", "pub(crate) fn ", False, False), ("rust", "f", "pub fn ", False, True),
+    ("swift", "f", "func ", False, False), ("swift", "f", "open func ", False, True),
+    ("python", "create_repo", "def ", False, True), ("python", "_hidden", "def ", False, False),
+    ("kotlin", "f", "internal fun ", False, False), ("kotlin", "f", "fun ", False, True),
+    ("c", "f", "static int ", False, False), ("typescript", "#secret", "", False, False),
+])
+def test_each_language_says_what_a_file_offers_by_its_own_rule(lang, name, prefix, inside, public):
+    assert wk.is_public(lang, name, prefix, in_interface=inside) is public
+
+
+@needs_git
+def test_a_page_lists_what_the_language_makes_public_and_ranks_by_recent_commits(tmp_path):
+    from lynx.graph import GraphLayer
+    root = tmp_path / "proj"
+    root.mkdir()
+    (root / "Shop.cs").write_text(
+        "public interface IShop {\n  void Pay();\n}\n"
+        "class Hidden {\n  public void Shown() {}\n}\n"
+        "public class Shop {\n  void Secret() {}\n  public void Open(bool @private) {}\n}\n", encoding="utf-8")
+    (root / "repo.py").write_text("def create_repo(name, private=False):\n    return name\n", encoding="utf-8")
+    layer = GraphLayer(storage_dir=tmp_path / "graph", codebase_path=root, supported_extensions=[".cs", ".py"])
+    layer.rebuild(force=True)
+    old, recent = "c-old", "c-new"
+    history = SimpleNamespace(update=lambda: None, commit_index=lambda days: {
+        "files": {"Shop.cs": {old, "c-old2"}, "repo.py": {recent}}, "since": 1000,
+        "commits": {old: (10, "a", 0, 1), "c-old2": (20, "a", 0, 1), recent: (2000, "a", 0, 1)}})
+    w = wk.Wiki(layer.graph, str(root), history)
+    assert [s["label"] for s in w.page("Shop.cs")["symbols"]] == ["IShop", "IShop.Pay", "Shop", "Shop.Open"]
+    assert [s["label"] for s in w.page("repo.py")["symbols"]] == ["create_repo"], "a parameter is no modifier"
+    assert w.rank == {"repo.py": 1}, "the commits of the window, not of all time"

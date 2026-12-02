@@ -552,8 +552,11 @@ def language_for_path(abs_path: str, content: Optional[str] = None) -> Optional[
 # breaks kept, so the TS/JS grammar parses the script where it stands and
 # every line and byte offset is the file's own.
 SFC_EXTENSIONS = frozenset({".vue", ".svelte", ".astro"})
-_SFC_SCRIPT = re.compile(rb"(<script\b[^>]*>)(.*?)(</script\s*>)", re.S | re.I)
-_SFC_FRONT = re.compile(rb"\A(\s*---[ \t]*\r?\n)(.*?)(\r?\n---[ \t]*(?:\r?\n|\Z))", re.S)
+# A script block ends at the first `</script>`, even one written in a string
+# of the script: the components' compilers read it as HTML raw text too.
+_SFC_OPEN = re.compile(rb"<!--|<script\b[^>]*>", re.I)
+_SFC_CLOSE = re.compile(rb"</script\s*>", re.I)
+_SFC_FRONT = re.compile(rb"\A(?:\xef\xbb\xbf)?(\s*---[ \t]*\r?\n)(.*?)(\r?\n---[ \t]*(?:\r?\n|\Z))", re.S)
 _SFC_LANG = re.compile(r"<script\b[^>]*\blang\s*=\s*[\"'](ts|typescript|tsx)[\"']", re.I)
 
 
@@ -571,12 +574,30 @@ def sfc_mask(abs_path: str, data: bytes) -> bytes:
     Svelte or Astro component, its script blocks where they stand and
     spaces elsewhere (same length, same line breaks); any other file as it
     is."""
-    if Path(abs_path).suffix.lower() not in SFC_EXTENSIONS:
+    suffix = Path(abs_path).suffix.lower()
+    if suffix not in SFC_EXTENSIONS:
         return data
-    keep = [m.span(2) for m in _SFC_SCRIPT.finditer(data)]
-    front = _SFC_FRONT.match(data)
-    if front:
-        keep.append(front.span(2))
+    keep, pos = [], 0
+    if suffix == ".astro":
+        front = _SFC_FRONT.match(data)
+        if front:
+            keep.append(front.span(2))
+            pos = front.end()  # a `<script>` in a string of the front matter opens nothing
+    while True:
+        m = _SFC_OPEN.search(data, pos)
+        if m is None:
+            break
+        if m.group(0) == b"<!--":
+            end = data.find(b"-->", m.end())  # a commented-out block is no code
+            if end < 0:
+                break
+            pos = end + 3
+            continue
+        c = _SFC_CLOSE.search(data, m.end())
+        if c is None:
+            break
+        keep.append((m.end(), c.start()))
+        pos = c.end()
     masked = bytearray(data.translate(_SFC_BLANK))
     for a, b in keep:
         masked[a:b] = data[a:b]

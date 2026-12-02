@@ -7,6 +7,7 @@ import json
 import os
 import shutil
 import subprocess
+import time
 from pathlib import Path
 
 import networkx as nx
@@ -54,7 +55,7 @@ def test_each_format_reads_as_lines_and_hits(tmp_path):
     cases = {
         "opencover.xml": (_opencover(r"C:\build\Game\Player.cs"), "opencover",
                           {r"C:\build\Game\Player.cs": {3: 3, 6: 0, 7: 0}}),
-        "cobertura.xml": (COBERTURA.format(root="/nowhere"), "cobertura", {"app/m.py": {1: 1, 2: 0}}),
+        "cobertura.xml": (COBERTURA.format(root="/nowhere"), "cobertura", {"/nowhere/app/m.py": {1: 1, 2: 0}}),
         "lcov.info": (LCOV, "lcov", {"/ci/build/work/src/util.js": {1: 4, 2: 0}}),
         "jacoco.xml": (JACOCO, "jacoco", {"com/acme/Pool.java": {3: 2, 4: 0}}),
         "coverage.json": (COVERAGEPY, "coveragepy", {"app/m.py": {1: 1, 2: 0}}),
@@ -322,3 +323,45 @@ def test_the_health_command_reads_the_report(tmp_path, capsys):
     assert cli.main(["health", "--config", str(cfg), "--json"]) == 0
     out = json.loads(capsys.readouterr().out)
     assert out["tests_from"]["from"] == "coverage", out
+
+
+def test_a_file_outside_is_no_tail_match_and_the_ci_checkout_finds_top_files(tmp_path):
+    files = ["src/app/Utils.cs", "Program.cs", "config.py"]
+    got = cv.map_paths([r"C:\Users\me\.nuget\packages\SomeLib\Utils.cs", "/usr/lib/python3/config.py",
+                        "/agent/_work/1/s/src/app/Utils.cs", "/agent/_work/1/s/Program.cs", "/elsewhere/Program.cs"],
+                       str(tmp_path), files)
+    assert got == {"/agent/_work/1/s/src/app/Utils.cs": "src/app/Utils.cs", "/agent/_work/1/s/Program.cs": "Program.cs"}
+    one = COBERTURA.format(root="/ci/workspace/src/pkg_a").replace('filename="app/m.py"', 'filename="utils.py"')
+    raw = cv.read_cobertura(one)
+    assert cv.map_paths(raw, str(tmp_path), ["src/pkg_a/utils.py", "src/pkg_b/utils.py"]) == \
+        {next(iter(raw)): "src/pkg_a/utils.py"}, "the report's one source folder tells the two apart"
+
+
+def test_discovery_takes_the_newest_unity_run_of_each_mode(tmp_path):
+    root = tmp_path / "proj"
+    for k, mode in ((0, "EditMode"), (1, "EditMode"), (0, "PlayMode")):
+        _write(root, {f"CodeCoverage/p-opencov/{mode}/TestCoverageResults_000{k}.xml": _opencover("A.cs")})
+    os.utime(root / "CodeCoverage/p-opencov/EditMode/TestCoverageResults_0000.xml", (1, 1))
+    got = [Path(p).relative_to(root).as_posix() for p in cv.discover(str(root))]
+    assert got == ["CodeCoverage/p-opencov/EditMode/TestCoverageResults_0001.xml",
+                   "CodeCoverage/p-opencov/PlayMode/TestCoverageResults_0000.xml"]
+
+
+@pytest.mark.skipif(shutil.which("git") is None, reason="needs git")
+def test_a_file_a_checkout_touched_after_the_run_keeps_its_coverage(tmp_path):
+    root, report = _project(tmp_path)
+    env = {**os.environ}
+    for args in (["init", "-q", "-b", "main"], ["add", "-A"], ["commit", "-q", "-m", "start"]):
+        subprocess.run(["git", "-c", "commit.gpgsign=false", "-c", "user.name=A", "-c", "user.email=a@x", *args],
+                       cwd=root, check=True, capture_output=True, env=env)
+    later = time.time() + 120
+    player = root / "Assets" / "Scripts" / "Player.cs"
+    os.utime(player, (later, later))  # a checkout after the run: same bytes, newer time
+    os.utime(report, (later - 60, later - 60))
+    store = tmp_path / "store" / "coverage.json"
+    out = cv.import_report([str(report)], str(root), ["Assets/Scripts/Player.cs"], store)
+    assert out["files_matched"] == 1 and out["written_after"] == []
+    player.write_text(player.read_text(encoding="utf-8") + "// edited\n", encoding="utf-8")
+    os.utime(player, (later, later))
+    out = cv.import_report([str(report)], str(root), ["Assets/Scripts/Player.cs"], store)
+    assert out["written_after"] == ["Assets/Scripts/Player.cs"], "changed after the run: left out"

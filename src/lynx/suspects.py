@@ -28,6 +28,7 @@ import math
 import os
 import re
 import subprocess
+import sys
 import time
 from collections import Counter, defaultdict
 from typing import Optional
@@ -42,11 +43,14 @@ _STOP = {"the", "and", "for", "with", "from", "that", "this", "not", "none", "tr
          "error", "line", "file", "traceback", "most", "recent", "call", "last", "exception", "raise", "def",
          "class", "new", "var", "let", "const", "public", "private", "static", "void", "int", "string", "null",
          "import", "fix", "fixed", "fixes", "bug", "when", "after", "before", "into", "was", "are", "has", "have"}
+# The frame shapes of a stack trace, the most specific first: a line takes
+# the first that fits it (a Java frame would fit the .NET one too).
 _FRAMES = [
     re.compile(r'File "(?P<file>[^"]+)", line (?P<line>\d+)(?:, in (?P<func>[\w<>.]+))?'),            # Python
-    re.compile(r"at (?P<func>[\w.<>`$]+)\([^)]*\)(?: in (?P<file>[^\s:]+(?::[^\s:]+)?):line (?P<line>\d+))?"),  # .NET
-    re.compile(r"at (?:(?P<func>[\w.$<>]+) )?\(?(?P<file>[^\s()]+\.\w+):(?P<line>\d+)(?::\d+)?\)?"),     # JS
     re.compile(r"at (?P<func>[\w.$]+)\((?P<file>\w+\.(?:java|kt|scala)):(?P<line>\d+)\)"),              # JVM
+    re.compile(r"at (?P<func>[\w.<>`$]+)\([^)]*\)(?: in (?P<file>.+?):line (?P<line>\d+))?"),               # .NET
+    re.compile(r"at (?:async )?(?:(?P<func>[\w.$<>]+) )?\(?(?:file://)?(?P<file>[^\s()]+\.\w+):(?P<line>\d+)"
+               r"(?::\d+)?\)?"),                                                                        # JS
     re.compile(r"(?P<file>[\w./\\-]+\.(?:go|rs|py|cs|ts|js|gd|cpp|c|h)):(?P<line>\d+)"),                 # path:line
 ]
 _IDENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]{2,}")
@@ -67,8 +71,9 @@ def parse_symptom(text: str) -> dict:
     """The files, lines and functions a stack trace names, and the names a
     symptom writes (a test, a function, a type)."""
     frames = []
-    for rx in _FRAMES:
-        for m in rx.finditer(text or ""):
+    for row in (text or "").splitlines():
+        rx = next((r for r in _FRAMES if r.search(row)), None)
+        for m in (rx.finditer(row) if rx is not None else ()):
             d = m.groupdict()
             f = (d.get("file") or "").replace("\\", "/")
             func = (d.get("func") or "").split("(")[0]
@@ -91,8 +96,9 @@ def load_commits(root: str, *, since: Optional[float] = None, until: Optional[st
                  max_commits: int = MAX_COMMITS) -> list:
     """Commits (newest first), each with its files, changed lines on the new
     side, hunk contexts and the text of what it changed."""
-    args = ["git", "-C", root, "log", "--no-merges", "-p", "-U0", "--no-color", "--no-ext-diff", "-M",
-            f"-n{max_commits}", "--format=%x00%H%x00%at%x00%an%x00%s"]
+    from .history import DIFF_PREFIXES, diff_header_path
+    args = ["git", "-C", root, "-c", "core.quotepath=off", "log", "--no-merges", "-p", "-U0", "--no-color",
+            "--no-ext-diff", "-M", *DIFF_PREFIXES, f"-n{max_commits}", "--format=%x00%H%x00%at%x00%an%x00%s"]
     if since:
         args.append(f"--since={int(since)}")
     if until:
@@ -104,6 +110,8 @@ def load_commits(root: str, *, since: Optional[float] = None, until: Optional[st
             line = raw.decode("utf-8", "replace").rstrip("\r\n")
             if line.startswith("\0"):
                 _, h, ts, author, subject = (line.split("\0") + [""] * 5)[:5]
+                if cur is not None:
+                    _finish(cur)
                 cur = {"hash": h, "ts": int(ts or 0), "author": author, "subject": subject, "files": {},
                        "contexts": [], "text": [], "lines": 0}
                 out.append(cur)
@@ -112,15 +120,14 @@ def load_commits(root: str, *, since: Optional[float] = None, until: Optional[st
             if cur is None:
                 continue
             if line.startswith("+++ "):
-                p = line[4:]
-                path = p[2:] if p.startswith("b/") else None
+                path = diff_header_path(line[4:], "b")
                 if path:
                     cur["files"].setdefault(path, [])
                 continue
             if line.startswith("--- "):
-                p = line[4:]
-                if p.startswith("a/") and path is None:
-                    cur["files"].setdefault(p[2:], [])
+                old = diff_header_path(line[4:], "a")
+                if old and path is None:
+                    cur["files"].setdefault(old, [])
                 continue
             if line.startswith("@@"):
                 m = re.match(r"@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@ ?(.*)", line)
@@ -136,7 +143,20 @@ def load_commits(root: str, *, since: Optional[float] = None, until: Optional[st
     finally:
         proc.stdout.close()
         proc.wait()
+    if cur is not None:
+        _finish(cur)
     return out
+
+
+def _finish(c: dict) -> None:
+    """A commit read whole: its changed lines kept as what ranking reads of
+    them, the identifiers they write and their words with how often each
+    comes (up to 3, as BM25 barely tells more apart), not as text: thousands
+    of commits of thousands of lines would not fit in memory."""
+    body = "\n".join(c.pop("text"))
+    c["idents"] = frozenset(sys.intern(x) for x in _IDENT.findall(body))
+    got = Counter(words(c["subject"] + " " + " ".join(c["files"]) + " " + " ".join(c["contexts"]) + " " + body))
+    c["words"] = {sys.intern(w): min(n, 3) for w, n in got.items()}
 
 
 # ----------------------------------------------------------------------
@@ -175,12 +195,11 @@ def _name_score(commit: dict, names: set) -> float:
     if not names:
         return 0.0
     ctx = " ".join(commit["contexts"])
-    body = "\n".join(commit["text"])
     score = 0.0
     for n in names:
         if re.search(rf"\b{re.escape(n)}\b", ctx):
             score += 2.0
-        elif re.search(rf"\b{re.escape(n)}\b", body):
+        elif n in commit["idents"]:
             score += 1.0
     return score
 
@@ -199,8 +218,7 @@ def rank(commits: list, symptom: str, *, G=None, root: Optional[str] = None, lim
     if not commits:
         return {"symptom": s, "suspects": [], "commits": 0}
     signals: dict = {"trace": {}, "names": {}, "words": {}, "recency": {}}
-    docs = [words(c["subject"] + " " + " ".join(c["files"]) + " " + " ".join(c["contexts"]) + " "
-                  + " ".join(c["text"])) for c in commits]
+    docs = [[w for w, n in c["words"].items() for _ in range(n)] for c in commits]
     bm = BM25Okapi([d or ["_"] for d in docs]) if s["words"] else None
     word_scores = bm.get_scores(s["words"]) if bm is not None else [0.0] * len(commits)
     for i, c in enumerate(commits):
@@ -231,9 +249,8 @@ def rank(commits: list, symptom: str, *, G=None, root: Optional[str] = None, lim
             why.append("changed " + ", ".join(sorted(set(hit))[:3]) + " in the trace")
         if signals["names"][h] > 0:
             why.append("touched " + ", ".join(sorted(n for n in s["names"]
-                                                      if re.search(rf"\b{re.escape(n)}\b",
-                                                                   " ".join(c["contexts"]) + "\n"
-                                                                   + "\n".join(c["text"])))[:4]))
+                                                      if n in c["idents"] or re.search(rf"\b{re.escape(n)}\b",
+                                                                                       " ".join(c["contexts"])))[:4]))
         if signals["words"][h] > 0:
             common = [w for w, _ in Counter(w for w in docs[commits.index(c)] if w in shared).most_common(5)]
             if common:
@@ -299,13 +316,14 @@ def suspects(root: str, symptom: str, *, days: int = WINDOW_DAYS, G=None, limit:
 
 def _blamed(root: str, fix: dict) -> Optional[str]:
     """The commit that wrote most of the lines a fix removed (SZZ)."""
-    got = subprocess.run(["git", "-C", root, "show", "--no-color", "-U0", "--format=", fix["hash"]],
-                         capture_output=True, text=True, errors="replace")
+    from .history import DIFF_PREFIXES, diff_header_path
+    got = subprocess.run(["git", "-C", root, "-c", "core.quotepath=off", "show", "--no-color", "--no-ext-diff", "-U0",
+                          *DIFF_PREFIXES, "--format=", fix["hash"]],
+                         capture_output=True, text=True, encoding="utf-8", errors="replace")
     old, path = [], None
     for line in got.stdout.splitlines():
         if line.startswith("--- "):
-            p = line[4:]
-            path = p[2:] if p.startswith("a/") else None
+            path = diff_header_path(line[4:], "a")
         elif line.startswith("@@") and path:
             m = re.match(r"@@ -(\d+)(?:,(\d+))?", line)
             if m and (m.group(2) or "1") != "0":

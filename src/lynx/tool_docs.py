@@ -124,7 +124,8 @@ TOOL_DESCRIPTIONS = {
     "doc_drift": (
         "Docs that name what the code no longer has: links to missing files "
         "(certain), paths that match no file (likely), code names no code file "
-        "writes (possible, with include_possible)."
+        "writes (possible, with include_possible); calls to what a vendor's docs "
+        "deprecate."
     ),
     "recipe": (
         "Before adding another tool, panel, command or exporter: what a complete addition "
@@ -143,10 +144,10 @@ TOOL_DESCRIPTIONS = {
     ),
     "health": (
         "Where the code is hardest to change safely: files both complex (branches) "
-        "and changing (commits), ranked, with how the ranking held up against "
-        "this repository's own fix commits. view='queue': the findings (long or "
-        "deeply nested code, empty catches, repeats, queries in loops, per-frame "
-        "lookups) to fix first, each with its first step and the tests to run."
+        "and changing (commits), ranked, checked against its fix commits. "
+        "view='queue': findings to fix first (long or nested code, empty catches, "
+        "repeats, queries in loops, per-frame lookups), each with its first step "
+        "and tests; view='plans': refactoring plans."
     ),
     "feedback": (
         "Report that the index could not answer you, before giving up. Appended to "
@@ -216,7 +217,8 @@ PARAM_DESCRIPTIONS = {
                           "cycles / matrix; a function for flows: its call tree).",
     "graph_query.target": "Destination symbol for shortest_path.",
     "graph_query.relation_filter": "neighbors: calls | inherits | imports | imports_from | contains.",
-    "graph_query.depth": "neighbors: hops (1-6). subclasses/superclasses: levels (1-10).",
+    "graph_query.depth": "neighbors: hops (1-6); subclasses/superclasses: levels (1-10); flows: calls "
+                         "(1-10); 0: default.",
     "graph_query.limit": "Max edges.",
     "graph_query.max_hops": "shortest_path: max path length.",
     "graph_query.top_n": "overview / surprising_connections: items to return.",

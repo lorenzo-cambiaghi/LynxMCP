@@ -29,6 +29,17 @@ from pathlib import Path
 from typing import Iterable, Optional
 
 _DEPRECATED = re.compile(r"\b(obsolete|deprecated)\b", re.I)
+# The page's own API said deprecated: a note that starts with the word, an
+# attribute in its signature, or "<this> is deprecated" with no other API
+# named before it. "Replaces the deprecated X" and "unlike the obsolete X"
+# speak of another API; "the parameter p is deprecated", of a parameter.
+_STARTS_DEPRECATED = re.compile(r"^[\W_]*(?:note|warning|caution|important)?[\W_]*(?:deprecated|obsolete)\b", re.I)
+_ATTRIBUTE = re.compile(r"\[(?:System\.)?Obsolete\b|@[Dd]eprecated\b|\bObsoleteAttribute\b")
+_IS_DEPRECATED = re.compile(r"\b(?:is|are|was|were|has been|have been|now|became|becomes)\s+(?:now\s+)?"
+                            r"(?:deprecated|obsolete)\b", re.I)
+_OTHER_API = re.compile(r"\b(?:replaces?|replaced|instead of|unlike|rather than|in place of|supersedes?|successor)\b"
+                        r"|\bparameters?\b|\barguments?\b|\boverloads?\b", re.I)
+_MANY_NAMES = 5        # a page of more APIs (a module's page) is not deprecated as a whole
 _HEAD_CHARS = 1500
 _REF = re.compile(r"(?<![\w.$])([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*){1,4})")
 _COMMENT = ("//", "#", "/*", "*", "--", ";")
@@ -56,8 +67,15 @@ def _names_on_page(url: str, text: str) -> set:
     for cand in (last, frag):
         if cand.count(".") >= 1 and re.fullmatch(r"[\w.\-]+", cand):
             names.add(cand.replace("-", "_"))
+    # MDN and others: `.../Document/querySelector`, a type then its member.
+    segs = path.split("#", 1)[0].rstrip("/").split("/")
+    if len(segs) >= 2 and re.fullmatch(r"[A-Z]\w*", segs[-2]) and re.fullmatch(r"[A-Za-z_]\w*", segs[-1]):
+        names.add(f"{segs[-2]}.{segs[-1]}")
     for line in text.splitlines()[:400]:
         s = line.strip()
+        m = re.match(r"^#+\s*([A-Za-z_]\w*):\s*([A-Za-z_]\w*)\b", s)  # "# Document: querySelector() method"
+        if m:
+            names.add(f"{m.group(1)}.{m.group(2)}")
         if s.startswith("#"):
             for m in re.finditer(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+", s):
                 names.add(m.group(0))
@@ -66,6 +84,39 @@ def _names_on_page(url: str, text: str) -> set:
             if m:
                 names.add(m.group(1))
     return names
+
+
+def _deprecation(top: str, names: list, title: str) -> tuple:
+    """(the page's API is deprecated, the note that says so, only some of
+    its forms are) from the start of a page."""
+    own = {w.lower() for n in names for w in n.split(".")} | {w.lower() for w in re.findall(r"\w+", title or "")}
+    partly_note = ""
+    for m in _DEPRECATED.finditer(top):
+        line_start = top.rfind("\n", 0, m.start()) + 1
+        line_end = top.find("\n", m.end())
+        line = top[line_start:line_end if line_end != -1 else None]
+        note = " ".join(line.split())[:200]
+        cut = max(line.rfind(". ", 0, m.start() - line_start), -1) + 1
+        sentence = line[cut:]
+        if re.search(r"\boverloads?\b|\bsignatures?\b|\bsome of\b", line, re.I):
+            # "These overloads are obsolete": some of its forms, not the API; a
+            # use may be one of the forms that stay.
+            partly_note = partly_note or note
+            continue
+        if _ATTRIBUTE.search(line) or _STARTS_DEPRECATED.match(sentence):
+            return True, note, False
+        said = _IS_DEPRECATED.search(sentence)
+        if not said:
+            continue
+        before = sentence[:said.start()]
+        if _OTHER_API.search(before):
+            continue
+        others = [w for w in re.findall(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+|\b[A-Z][a-z]+[A-Z]\w*", before)
+                  if w.split(".")[-1].lower() not in own]
+        if others:
+            continue  # "Object.FindObjectOfType is deprecated" on another API's page
+        return True, note, False
+    return False, partly_note, bool(partly_note)
 
 
 def read_pages(dump_dir: Path) -> list:
@@ -84,18 +135,12 @@ def read_pages(dump_dir: Path) -> list:
             m = re.search(r"^url:\s*(\S+)", head, re.M)
             url = m.group(1) if m else ""
         title = next((ln.lstrip("# ").strip() for ln in body.splitlines() if ln.strip().startswith("#")), "")
-        top = body[:_HEAD_CHARS]
-        dep = _DEPRECATED.search(top)
-        note = ""
-        if dep:
-            line_start = top.rfind("\n", 0, dep.start()) + 1
-            line_end = top.find("\n", dep.end())
-            note = " ".join(top[line_start:line_end if line_end != -1 else None].split())[:200]
-        # "These overloads are obsolete": some of its forms, not the API; a use
-        # may be one of the forms that stay.
-        partly = bool(dep) and bool(re.search(r"\boverloads?\b|\bsignatures?\b|\bsome of\b", note, re.I))
-        out.append({"url": url, "file": str(p), "title": title or p.stem, "names": sorted(_names_on_page(url, body)),
-                    "deprecated": bool(dep) and not partly, "partly": partly, "note": note})
+        names = sorted(_names_on_page(url, body))
+        dep, note, partly = _deprecation(body[:_HEAD_CHARS], names, title)
+        if dep and len(names) > _MANY_NAMES:
+            dep, partly = False, True  # one function of a module's page, not the page
+        out.append({"url": url, "file": str(p), "title": title or p.stem, "names": names,
+                    "deprecated": dep, "partly": partly, "note": note})
     return out
 
 
@@ -178,6 +223,9 @@ def refs_in(text: str, first: int = 1, last: Optional[int] = None) -> list:
         if not s or s.startswith(_COMMENT):
             continue
         code = re.sub(r"\"(?:[^\"\\]|\\.)*\"|'(?:[^'\\]|\\.)*'", '""', line)
+        code = re.sub(r"//.*$|(?<=\s)#.*$", "", code)  # a comment at the end of the line
+        # C++ and Rust `::`, C++ and PHP `->`, PHP's `$name`: as dots and names.
+        code = re.sub(r"\$(?=[A-Za-z_])", "", code.replace("::", ".").replace("->", "."))
         for m in _REF.finditer(code):
             ref = m.group(1)
             if ref.split(".", 1)[0] in _SKIP_HEADS:
@@ -198,7 +246,7 @@ def links(text: str, index: Index, first: int = 1, last: Optional[int] = None) -
             continue
         page = sorted(pages, key=lambda p: (not p["deprecated"], len(p["names"]), p["url"]))[0]
         api = ref if how == "name" else ref.rsplit(".", 1)[-1]
-        key = (page["url"] or page["file"], api.rsplit(".", 1)[-1].lower())
+        key = (page["url"] or page["file"], api.rsplit(".", 1)[-1].lower(), how)  # a guess stays apart
         got = found.setdefault(key, {"api": api, "url": page["url"], "title": page["title"],
                                      "deprecated": page["deprecated"], "note": page["note"], "how": how,
                                      "lines": []})
@@ -218,7 +266,8 @@ def deprecated_uses(root: str, rels: Iterable, index: Index, limit: int = 200) -
         except OSError:
             continue
         for link in links(text, index):
-            if link["deprecated"]:
+            # A use tied by its member's name alone is a guess: no claim of drift on it.
+            if link["deprecated"] and link["how"] == "name":
                 out.append({"file": rel, "line": link["lines"][0], "uses": len(link["lines"]), "api": link["api"],
                             "url": link["url"], "note": link["note"]})
                 if len(out) >= limit:

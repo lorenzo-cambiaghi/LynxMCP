@@ -129,9 +129,11 @@ def _outside_base(G, f, label, owners) -> bool:
 
 
 def dead_code_of(G, source_config: dict, *, target: str = "", include_low: bool = False,
-                 limit: int = 100) -> dict:
+                 limit: int = 100, hold=None) -> dict:
     """`find` over a codebase source: its code files and its text files,
-    with the source's own ignore rules, are what the names are counted in."""
+    with the source's own ignore rules, are what the names are counted in.
+    With `hold` (a context giving the graph held still), the graph is held
+    only for `find`: reading every file comes first, with nothing held."""
     from .fs_scan import list_candidate_files
     files = list_candidate_files(source_config["path"],
                                  list(source_config.get("supported_extensions") or ()) + list(TEXT_EXTENSIONS),
@@ -139,8 +141,11 @@ def dead_code_of(G, source_config: dict, *, target: str = "", include_low: bool 
                                  source_config.get("ignored_globs") or ())
     from .engines import engine_index
     engine = engine_index(source_config["path"], source_config.get("ignored_path_fragments") or ())
-    out = find(G, source_config["path"], word_counts(files), target=target, include_low=include_low, limit=limit,
-               engine=engine)
+    counts = word_counts(files)
+    import contextlib
+    with (hold() if hold is not None else contextlib.nullcontext(G)) as held:
+        out = find(held, source_config["path"], counts, target=target, include_low=include_low, limit=limit,
+                   engine=engine)
     out["files_read"] = len(files) + engine["assets_read"]
     return out
 

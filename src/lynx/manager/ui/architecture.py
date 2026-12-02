@@ -96,6 +96,31 @@ def _under(path: str, part: str) -> bool:
     return not part or path == part or path.startswith(part + "/")
 
 
+def mark_rules(edges: list, pairs: dict, roll) -> None:
+    """Name on each edge of a view the rules its references break: a pair of
+    files under its two parts, whatever the part is (a folder, a group of
+    loose files, a group by name). A name outside the source is matched by
+    its path."""
+    if not pairs:
+        return
+    files: dict = {}
+
+    def under(part):
+        got = files.get(part)
+        if got is None:
+            got = files[part] = set(roll.files_under(part)) if part in roll.tree else set()
+        return got
+
+    for e in edges:
+        a, b = under(e["a"]), under(e["b"])
+        names = set()
+        for (fa, fb), rules in pairs.items():
+            if (fa in a or _under(fa, e["a"])) and (fb in b or _under(fb, e["b"])):
+                names |= rules
+        if names:
+            e["rule"] = sorted(names)
+
+
 def _read(layer, fn):
     """`fn(G)` while the graph holds still: the references behind a line and
     the content of a file read nodes the watcher may be replacing."""
@@ -132,15 +157,7 @@ def register(app) -> None:
         except KeyError:
             raise HTTPException(status_code=404, detail=f"no folder {path!r} in {source}")
         out["source"] = source
-        pairs = getattr(roll, "violations", None) or {}
-        if pairs:
-            for e in out["edges"]:
-                names = set()
-                for (fa, fb), rules in pairs.items():
-                    if _under(fa, e["a"]) and _under(fb, e["b"]):
-                        names |= rules
-                if names:
-                    e["rule"] = sorted(names)
+        mark_rules(out["edges"], getattr(roll, "violations", None) or {}, roll)
         return out
 
     @app.get("/api/architecture/edge")

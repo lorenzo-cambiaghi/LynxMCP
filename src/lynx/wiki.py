@@ -26,6 +26,33 @@ PURPOSE_CHARS = 500
 MAX_SYMBOLS = 30
 MAX_LINKS = 8
 _PRIVATE = re.compile(r"\b(private|internal|protected)\b")
+_PUBLIC_WORD = {"c_sharp": re.compile(r"\bpublic\b"), "java": re.compile(r"\bpublic\b"),
+                "swift": re.compile(r"\b(public|open)\b"), "rust": re.compile(r"\bpub\b(?!\s*\()")}
+
+
+def is_public(lang: str, name: str, prefix: str, in_interface: bool = False) -> bool:
+    """Whether a symbol is part of what a file offers, by its language's
+    rule, read from what its signature says before its name (a parameter
+    called `private` is no modifier). C# and Java default to private or
+    package scope, Swift to internal, Rust to private: they need the word
+    (an interface's members are public); Go exports a capital; Python, Ruby
+    and GDScript hide a leading underscore; C hides `static`; the others
+    are public unless a modifier says otherwise."""
+    if name.startswith("_") or name.startswith("#"):
+        return False
+    if lang == "go":
+        return name[:1].isupper()
+    if lang in _PUBLIC_WORD:
+        return in_interface or bool(_PUBLIC_WORD[lang].search(prefix))
+    if lang == "c":
+        return not re.search(r"\bstatic\b", prefix)
+    return not _PRIVATE.search(prefix)
+
+
+def _prefix(sig: str, name: str) -> str:
+    """What a signature says before the symbol's name."""
+    m = re.search(rf"(?<![\w$#]){re.escape(name)}(?![\w$])", sig)
+    return sig[:m.start()] if m else sig.split("(", 1)[0]
 
 
 # ----------------------------------------------------------------------
@@ -124,7 +151,9 @@ class Wiki:
             try:
                 history.update()
                 idx = history.commit_index(days=180)
-                counts = {p: len(ids) for p, ids in idx["files"].items() if p in self.lines}
+                commits, since = idx["commits"], idx["since"]
+                counts = {p: n for p, ids in idx["files"].items() if p in self.lines
+                          and (n := sum(1 for c in ids if commits[c][0] >= since))}
                 for i, (p, _n) in enumerate(sorted(counts.items(), key=lambda kv: (-kv[1], kv[0])), 1):
                     self.rank[p] = i
             except Exception:  # no history: no ranks
@@ -184,13 +213,20 @@ class Wiki:
         symbols = []
         nodes = sorted((n for n in self.by_file[rel] if G.nodes[n].get("kind") in ("class", "function")),
                        key=lambda n: G.nodes[n].get("start_line") or 0)
+        from .chunking import language_for_path
+        lang = language_for_path(path) or ""
+        interfaces, hidden = set(), set()
         for n in nodes:
             d = G.nodes[n]
             label = d.get("label") or ""
-            if label.rsplit(".", 1)[-1].startswith("_"):
-                continue
+            name = label.rsplit(".", 1)[-1]
+            owner = label.rpartition(".")[0]
             sig, doc = symbol_outline(files, path, d.get("start_line"), d.get("end_line"), d.get("kind") or "")
-            if _PRIVATE.search(sig or ""):
+            prefix = _prefix(sig or "", name)
+            if d.get("kind") == "class" and re.search(r"\binterface\b", prefix):
+                interfaces.add(label)
+            if owner in hidden or not is_public(lang, name, prefix, in_interface=owner in interfaces):
+                hidden.add(label)  # and what it holds: a public member of a hidden type is hidden too
                 continue
             symbols.append({"label": label, "kind": d.get("kind"), "line": d.get("start_line"),
                             "signature": (sig or label).strip()[:200], "doc": (doc or "").strip().split("\n")[0][:200]})

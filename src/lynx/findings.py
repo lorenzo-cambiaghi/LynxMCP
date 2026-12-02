@@ -35,7 +35,7 @@ from .file_kinds import SECONDARY_SUFFIXES, is_test_path
 
 # Bump when what a file's facts hold changes: cached facts of another
 # version are computed again.
-VERSION = 2
+VERSION = 3
 
 SEVERITY = {"high": 3, "medium": 2, "low": 1}
 STATUSES = ("open", "acknowledged", "false_positive", "resolved")
@@ -54,18 +54,25 @@ DUP_MAX_PLACES = 20            # a block in more places is boilerplate or genera
 LOOP_TYPES = frozenset({
     "for_statement", "for_in_statement", "foreach_statement", "enhanced_for_statement", "for_expression",
     "for_range_loop", "while_statement", "while_expression", "do_statement", "do_while_statement",
-    "loop_expression", "repeat_while_statement",
+    "loop_expression", "repeat_while_statement", "repeat_statement",
+    "while", "until", "for",  # Ruby: its keywords are its node kinds
 })
 NEST_TYPES = LOOP_TYPES | frozenset({
     "if_statement", "if_expression", "if_let_expression", "switch_statement", "switch_expression",
     "match_expression", "match_statement", "try_statement", "expression_switch_statement",
     "type_switch_statement", "select_statement", "when_expression", "guard_statement",
+    "try_expression", "if", "unless", "case", "case_match", "begin",
 })
 _REPEATING_HEADER = frozenset({"while_statement", "while_expression", "do_statement", "do_while_statement",
-                               "repeat_while_statement"})
+                               "repeat_while_statement", "repeat_statement", "while", "until"})
 _IF_TYPES = frozenset({"if_statement", "if_expression", "if_let_expression"})
 _ELSE_TYPES = frozenset({"else_clause", "elif_clause", "else_if_clause"})
-CATCH_TYPES = frozenset({"catch_clause", "except_clause", "catch_block"})
+CATCH_TYPES = frozenset({"catch_clause", "except_clause", "catch_block", "rescue"})
+# Catches whose body is not a node of its own when it is empty: Swift's
+# `catch { }`, Ruby's `rescue` with nothing after it.
+_BARE_CATCHES = frozenset({"catch_block", "rescue"})
+# Where a function keeps its body when the grammar gives it no `body` field.
+_BODY_TYPES = frozenset({"function_body", "compound_statement", "block", "body_statement", "statements"})
 _BLOCK_TYPES = frozenset({"block", "statement_block", "compound_statement", "body"})
 _EMPTY_STATEMENTS = frozenset({"pass_statement", "empty_statement"})
 
@@ -266,7 +273,7 @@ def _blank_ranges(src: bytes, comments: list, strings: list) -> bytes:
     for n in strings:
         start = n.start_byte
         for c in n.children:
-            if "interpolation" in c.type:
+            if "interpolation" in c.type or "substitution" in c.type:
                 ranges.append((start, c.start_byte))
                 start = c.end_byte
         ranges.append((start, n.end_byte))
@@ -289,6 +296,29 @@ def _line_of(src: bytes, offset: int) -> int:
     return src.count(b"\n", 0, offset) + 1
 
 
+def _body(fn):
+    """A function's body: its `body` field, else (Kotlin, Objective-C) the
+    last child that is a block; None for a declaration without one."""
+    body = fn.child_by_field_name("body")
+    if body is None:
+        blocks = [c for c in fn.named_children if c.type in _BODY_TYPES]
+        body = blocks[-1] if blocks else None
+    return body
+
+
+def _fn_name(fn) -> str:
+    from .graph.extractor import declared_name
+    name = fn.child_by_field_name("name")
+    if name is None and fn.child_by_field_name("declarator") is not None:
+        name = declared_name(fn.child_by_field_name("declarator"))  # C, C++: as the graph names it
+    if name is None:
+        # Objective-C: the first part of the selector.
+        name = next((c for c in fn.named_children if c.type == "identifier"), None)
+    if name is None and fn.parent is not None:
+        name = fn.parent.child_by_field_name("name")
+    return name.text.decode("utf-8", "replace") if name is not None else ""
+
+
 def _params(fn) -> int:
     p = fn.child_by_field_name("parameters")
     if p is None:
@@ -297,8 +327,13 @@ def _params(fn) -> int:
             p = d.child_by_field_name("parameters")
             d = d.child_by_field_name("declarator")
     if p is None:
-        return 0
+        p = next((c for c in fn.named_children if c.type == "function_value_parameters"), None)  # Kotlin
+    if p is None:
+        # Swift and Objective-C put each parameter on the function itself.
+        return sum(1 for c in fn.named_children if c.type in ("parameter", "method_parameter"))
     names = [c for c in p.named_children if "comment" not in c.type]
+    if p.type == "function_value_parameters":
+        names = [c for c in names if c.type == "parameter"]  # not the default values
     if names and names[0].type == "identifier" and names[0].text in (b"self", b"cls"):
         names = names[1:]
     return len(names)
@@ -309,8 +344,9 @@ def _chained(n) -> bool:
     if n.type not in _IF_TYPES:
         return False
     parent = n.parent
-    return parent is not None and (parent.type in _ELSE_TYPES or (
-        parent.type in _IF_TYPES and parent.child_by_field_name("alternative") == n))
+    return parent is not None and (parent.type in _ELSE_TYPES or (parent.type in _IF_TYPES and (
+        parent.child_by_field_name("alternative") == n
+        or (n.prev_sibling is not None and n.prev_sibling.type == "else"))))  # Swift
 
 
 def _empty_catch(n, comment_starts: list) -> bool:
@@ -319,13 +355,16 @@ def _empty_catch(n, comment_starts: list) -> bool:
     import bisect
     block = n.child_by_field_name("body")
     if block is None:
-        blocks = [c for c in n.named_children if c.type in _BLOCK_TYPES]
+        blocks = [c for c in n.named_children if c.type in _BLOCK_TYPES or c.type in ("statements", "case_block")]
         block = blocks[-1] if blocks else None
-    if block is None:
-        return False
     i = bisect.bisect_left(comment_starts, n.start_byte)
     if i < len(comment_starts) and comment_starts[i] < n.end_byte:
         return False
+    if block is None:
+        return n.type in _BARE_CATCHES
+    if block.type == "case_block":
+        # Scala: `catch { case _: E => }`, every case with nothing after it.
+        return all(c.child_by_field_name("body") is None for c in block.named_children if c.type == "case_clause")
     return all(c.type in _EMPTY_STATEMENTS
                or (c.type == "expression_statement" and c.named_child_count == 1
                    and c.named_children[0].type == "ellipsis") for c in block.named_children)
@@ -437,16 +476,12 @@ def file_facts(src: bytes, lang_key: str) -> dict:
             classes.append(rec)
             stack.append((end, None, 0, False, rec))
         elif tag == "fn":
-            body = n.child_by_field_name("body")
+            body = _body(n)
             if body is None:
                 continue  # a declaration without a body: nothing runs in it
             if top is not None and top[1] is None and top[4] is not None:
                 top[4]["methods"] += 1
-            name_node = n.child_by_field_name("name")
-            if name_node is None and n.parent is not None:
-                name_node = n.parent.child_by_field_name("name")
-            f = {"s": n.start_point[0] + 1, "e": n.end_point[0] + 1,
-                 "name": name_node.text.decode("utf-8", "replace") if name_node is not None else "",
+            f = {"s": n.start_point[0] + 1, "e": n.end_point[0] + 1, "name": _fn_name(n),
                  "params": _params(n), "nest": 0,
                  "async": bool(re.search(rb"\basync\b", blank[n.start_byte:body.start_byte])),
                  "swallowed": [], "hits": [], "_body": (body.start_byte, body.end_byte)}
@@ -455,6 +490,9 @@ def file_facts(src: bytes, lang_key: str) -> dict:
         elif top is None or top[1] is None:
             continue  # code outside any function (a script's top level)
         elif tag == "nest":
+            if n.type == "try_expression" and n.child_by_field_name("body") is None \
+                    and not any(c.type == "block" for c in n.named_children):
+                continue  # Rust's `x?` and Swift's `try f()`: an expression, not a block (Kotlin, Scala)
             f = top[1]
             depth = top[2] if _chained(n) else top[2] + 1
             f["nest"] = max(f["nest"], depth)

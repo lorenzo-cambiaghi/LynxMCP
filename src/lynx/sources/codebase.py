@@ -1501,8 +1501,8 @@ class CodebaseBackend(SourceBackend):
         if self.graph is None:
             raise ValueError(f"source {self.name!r} has no graph: dead code needs it")
         from ..dead_code import dead_code_of
-        return dead_code_of(self.graph.graph, self.source_config, target=target,
-                            include_low=include_low, limit=limit)
+        return dead_code_of(None, self.source_config, target=target, include_low=include_low, limit=limit,
+                            hold=lambda: self.graph.reading(60.0))
 
     def doc_drift(self, target: str = "", include_possible: bool = False, limit: int = 200) -> dict:
         """The docs that name files or symbols the code no longer has

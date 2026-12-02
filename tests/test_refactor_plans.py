@@ -157,3 +157,67 @@ def test_the_command_line_prints_the_plans(tmp_path, capsys, monkeypatch):
     assert cli.main(["health", "--config", str(cfg), "--view", "plans"]) == 0
     text = capsys.readouterr().out
     assert "refactoring plans" in text and "Split app/tools.py" in text and "1) " in text
+
+
+# Each sample: a function whose block sits between the lines that hold
+# `BEGIN` and `END` (as comments of the language), with what it must take
+# and give back.
+_IO = {
+    "c_sharp": ("class A {\n  int F(int seed) {\n    int count = seed;\n    int parsed = 0;\n    // BEGIN\n"
+                "    count++;\n    int.TryParse(\"1\", out var val);\n    int.TryParse(\"2\", out parsed);\n"
+                "    Use(ref seed);\n    // END\n    return count + val + parsed + seed;\n  }\n}\n",
+                ["count", "seed"], ["count", "parsed", "seed", "val"]),
+    "javascript": ("function f(obj, seed) {\n  let count = seed;\n  // BEGIN\n  const { alpha, beta: b2 } = obj;\n"
+                   "  count++;\n  // END\n  return alpha + b2 + count + ({ alpha }).alpha;\n}\n",
+                   ["count", "obj"], ["alpha", "b2", "count"]),
+    "rust": ("fn f(seed: i32) -> i32 {\n  let base = seed + 1;\n  // BEGIN\n  let (x, y) = (base, base + 1);\n"
+             "  let h = x + 7;\n  // END\n  x + y + h\n}\n", ["base"], ["h", "x", "y"]),
+    "go": ("package p\nfunc f(seed int) int {\n  g := seed\n  // BEGIN\n  h := g + 7\n  a, b := 1, 2\n  g++\n"
+           "  // END\n  return h + a + b + g\n}\n", ["g"], ["a", "b", "g", "h"]),
+    "kotlin": ("fun f(seed: Int): Int {\n  var count = seed\n  // BEGIN\n  val h = count + 7\n  count++\n  // END\n"
+               "  return h + count\n}\n", ["count"], ["count", "h"]),
+    "python": ("def f(ctx, seed):\n    # BEGIN\n    with ctx as fh:\n        data = fh.read() + seed\n    a, b = 1, 2\n"
+               "    # END\n    return data + a + b\n", ["ctx", "seed"], ["a", "b", "data"]),
+}
+
+
+@pytest.mark.parametrize("lang", sorted(_IO))
+def test_the_inputs_and_outputs_of_a_block_in_each_language(lang):
+    from lynx.chunking import _get_parser
+    src, inputs, outputs = _IO[lang]
+    data = src.encode()
+    lines = src.splitlines(keepends=True)
+    first = next(i for i, ln in enumerate(lines) if "BEGIN" in ln) + 1
+    last = next(i for i, ln in enumerate(lines) if "END" in ln)
+    a = len("".join(lines[:first]).encode())
+    z = len("".join(lines[:last]).encode())
+    fn_types, _c = rp._rules(lang)
+    root = _get_parser(lang).parse(data).root_node
+    fn = next(rp._node_at(root, fn_types, i + 1) for i, ln in enumerate(lines)
+              if rp._node_at(root, fn_types, i + 1) is not None)
+    assert rp.block_io(fn, a, z, fn_types) == (inputs, outputs)
+
+
+@needs_git
+def test_the_dead_code_of_the_plans_is_read_with_the_graph_not_held(tmp_path):
+    root, G, h, store = _repo(tmp_path, {"app/a.py": "def _old():\n    return 1\n\n\ndef used():\n    return 2\n"})
+    held = []
+
+    @contextlib.contextmanager
+    def hold():
+        held.append(True)
+        try:
+            yield G
+        finally:
+            held.pop()
+
+    calls = []
+
+    def dead_code(target):
+        calls.append(bool(held))
+        return {"symbols": [{"label": "_old", "file": "app/a.py", "line": 1, "tier": "high"}]}
+
+    out = health.report(hold, str(root), h, store, view="plans", limit=40, dead_code=dead_code)
+    plan = next(p for p in out["plans"] if p["kind"] == "remove_dead_code")
+    health.report(hold, str(root), h, store, view="plans", dead_code=dead_code, mark=f"{plan['id']} acknowledged")
+    assert calls and not any(calls), "every file is read first, the graph held only for what reads it"

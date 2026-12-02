@@ -42,6 +42,7 @@ def _wiki(app, source: str):
         with layer.reading(60.0) as G:
             w = Wiki(G, backend.source_config["path"], history, decisions)
             key = (id(G), layer.version)
+        w.key = key
         cache[source] = (key, w)
         return w
 
@@ -56,10 +57,18 @@ def register(app) -> None:
         source = source if source in names else (names[0] if names else "")
         if source:
             try:
-                w = _wiki(app, source)
-                # A page reads the graph (symbols, tests): held still meanwhile.
-                with mgr.get(source).graph.reading(60.0):
-                    page = w.page(path)
+                layer = mgr.get(source).graph
+                for _ in range(3):
+                    w = _wiki(app, source)
+                    # A page reads the graph (symbols, tests): held still
+                    # meanwhile, and only by a wiki made from that graph (an
+                    # update between the two would have dropped nodes).
+                    with layer.reading(60.0):
+                        if w.key == (id(layer.graph), layer.version):
+                            page = w.page(path)
+                            break
+                else:
+                    error = "The graph keeps changing; try again in a moment."
             except KeyError:
                 raise HTTPException(status_code=404, detail=f"no folder or file {path!r} in {source}")
             except TimeoutError:

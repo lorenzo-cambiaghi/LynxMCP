@@ -827,7 +827,7 @@ def _register_graph_tools(mcp, manager):
         symbol: Annotated[str | None, Field(description=_param("graph_query.symbol"))] = None,
         target: Annotated[str | None, Field(description=_param("graph_query.target"))] = None,
         relation_filter: Annotated[str | None, Field(description=_param("graph_query.relation_filter"))] = None,
-        depth: Annotated[int, Field(description=_param("graph_query.depth"))] = 1,
+        depth: Annotated[int, Field(description=_param("graph_query.depth"))] = 0,
         limit: Annotated[int, Field(description=_param("graph_query.limit"))] = 50,
         max_hops: Annotated[int, Field(description=_param("graph_query.max_hops"))] = 8,
         top_n: Annotated[int, Field(description=_param("graph_query.top_n"))] = 10,

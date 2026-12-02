@@ -236,16 +236,22 @@ def rule_checks(found: list, sizes: dict, recent: dict, days: int) -> list:
     return out
 
 
-def _other_plans(G, root, gv, ctx, dead_code, target) -> list:
+def _dead(dead_code, target):
+    """The dead code a plan removes, read with the graph not held: it reads
+    every file of the source (tens of seconds on a large one), and holds the
+    graph itself only for the part that reads it."""
+    if dead_code is None:
+        return None
+    try:
+        return dead_code("" if target == "." else target)
+    except Exception:  # no word on dead code is no reason to give no plan
+        return None
+
+
+def _other_plans(G, root, gv, ctx, dead) -> list:
     """The plans no finding brings: methods that belong to another class,
     and dead code."""
     from . import refactor_plans as rp
-    dead = None
-    if dead_code is not None:
-        try:
-            dead = dead_code("" if target == "." else target)
-        except Exception:  # no word on dead code is no reason to give no plan
-            dead = None
     return rp.move_methods(G, root, gv, ctx) + rp.remove_dead(dead)
 
 
@@ -255,10 +261,10 @@ def _plans(hold, root, gv, found, marks, recent, reached, dead_code, target, lim
     class and the dead code, most needed first. A finding marked false
     positive has no plan; one acknowledged comes last."""
     from . import refactor_plans as rp
+    dead = _dead(dead_code, target)
     with hold() as G:
         ctx = rp.context(G, root, gv)
-        candidates = [f for f in found if f["rule"] in rp.PLAN_RULES] + _other_plans(G, root, gv, ctx, dead_code,
-                                                                                     target)
+        candidates = [f for f in found if f["rule"] in rp.PLAN_RULES] + _other_plans(G, root, gv, ctx, dead)
         ranked = []
         for f in candidates:
             status = (marks.get(f["id"]) or {}).get("status", "open")
@@ -299,10 +305,11 @@ def report(hold, root: str, history, store, *, target: str = "", days: int = 180
         fid, status, note = fd.parse_mark(mark)
         hit = next((f for f in found if f["id"] == fid), None)
         if hit is None and fid not in marks:
-            from .refactor_plans import context
+            from . import refactor_plans as rp
             with hold() as G:
-                hit = next((f for f in _other_plans(G, root, gv, context(G, root, gv), dead_code, out["target"])
-                            if f["id"] == fid), None)
+                hit = next((f for f in rp.move_methods(G, root, gv, rp.context(G, root, gv)) if f["id"] == fid), None)
+            if hit is None:  # the dead code last: it reads every file
+                hit = next((f for f in rp.remove_dead(_dead(dead_code, out["target"])) if f["id"] == fid), None)
             if hit is None:
                 raise ValueError(f"no finding or plan {fid} in {out['target']!r}: health(view='findings') and "
                                  "view='plans' list their ids")

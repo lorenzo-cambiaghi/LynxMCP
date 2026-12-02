@@ -272,7 +272,10 @@ def load_rules(root: str) -> list:
 
 
 def _match(target: str, patterns: list) -> bool:
-    return any(fnmatch.fnmatchcase(target, p) for p in patterns)
+    """fnmatch, where a leading `**/` also matches at the top (`**/internal/**`
+    takes `internal/a.py`), as in ignored_globs."""
+    return any(fnmatch.fnmatchcase(target, p) or (p.startswith("**/") and fnmatch.fnmatchcase(target, p[3:]))
+               for p in patterns)
 
 
 def check_rules(G, root: str, rules: list, limit: int = 200) -> dict:
@@ -462,7 +465,7 @@ def run(G, root: str, op: str, source: str, *, symbol: Optional[str] = None, dep
                  and ((d.get("label") or "") == symbol or (d.get("label") or "").endswith("." + symbol))]
         if not nodes:
             raise ValueError(f"no function {symbol!r} in {source!r}")
-        fl = flow(G, root, sorted(nodes, key=str)[0], depth=max(1, min(depth if depth > 1 else FLOW_DEPTH, 10)))
+        fl = flow(G, root, sorted(nodes, key=str)[0], depth=min(depth if depth and depth >= 1 else FLOW_DEPTH, 10))
         return render_flow(fl), fl
     if op == "rules":
         r = check_rules(G, root, load_rules(root))

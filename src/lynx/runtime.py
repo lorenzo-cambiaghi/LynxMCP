@@ -72,9 +72,16 @@ def detect(path: str) -> Optional[str]:
         return "junit"
     if p.suffix.lower() == ".csv" and re.search(r"^.*\bMethod\b.*\bMean\b", head, re.M):
         return "benchmarkdotnet"
-    if re.search(r"^\S.*;?\S* \d+(\.\d+)?$", head, re.M):
+    # Collapsed stacks: every line frames and a count, and stacks deeper than
+    # one frame among them (a log line ending in a number has no `;`).
+    lines = [ln for ln in head.splitlines() if ln.strip()][:20]
+    if lines and all(_COLLAPSED_LINE.match(ln) for ln in lines) \
+            and any(";" in ln.rsplit(" ", 1)[0] for ln in lines):
         return "collapsed"
     return None
+
+
+_COLLAPSED_LINE = re.compile(r"^\S.* \d+(?:\.\d+)?$")
 
 
 _NAME_AT = re.compile(r"^(?P<name>.+?)\s*\((?P<file>[^()]+?):(?P<line>\d+)(?::\d+)?\)$")
@@ -132,7 +139,8 @@ def read_speedscope(text: str) -> dict:
                     open_at.setdefault(fr, []).append(at)
                 elif ev["type"] == "C" and stack:
                     stack.pop()
-                    start = open_at.get(fr, [at]).pop()
+                    starts = open_at.get(fr)
+                    start = starts.pop() if starts else at  # a close without its open: no time
                     if fr not in stack:  # a recursion counts once
                         out[frames[fr]][1] += at - start
     return {"unit": unit, "frames": dict(out)}
@@ -154,8 +162,13 @@ def read_cpuprofile(text: str) -> dict:
     out = defaultdict(lambda: [0.0, 0.0])
     samples, deltas = d.get("samples") or [], d.get("timeDeltas") or []
     if samples:
+        # A sample owns the time until the next one; the last, until the
+        # profile's end. A negative delta (clock jitter) is no time.
+        last = None
+        if d.get("endTime") is not None and d.get("startTime") is not None and len(deltas) >= len(samples):
+            last = d["endTime"] - (d["startTime"] + sum(deltas[:len(samples)]))
         for i, nid in enumerate(samples):
-            w = (deltas[i + 1] if i + 1 < len(deltas) else (deltas[i] if i < len(deltas) else 1)) / 1000.0
+            w = max(0.0, (deltas[i + 1] if i + 1 < len(deltas) else (last or 0))) / 1000.0
             out[frame(nid)][0] += w
             seen, k = set(), nid
             while k is not None:
@@ -285,7 +298,7 @@ class Functions:
                 inside = [x for x in self.by_file.get(rel, ()) if x[0] <= line <= x[1]]
                 if inside:
                     return min(inside, key=lambda x: x[1] - x[0])
-        clean = re.sub(r"[`<>(].*$", "", (name or "").replace("::", ".").replace("/", ".")).strip(".")
+        clean = frame_name(name)
         for k in range(len(clean.split(".")), 0, -1):
             hits = self.by_name.get(".".join(clean.split(".")[-k:])) or []
             if len(hits) == 1:
@@ -293,6 +306,17 @@ class Functions:
             if len(hits) > 1:
                 return None  # several functions have that name: no guess
         return None
+
+
+def frame_name(name: str) -> str:
+    """A profiler's frame as a dotted name to look up: no arguments, no
+    module before `!`, no generic arguments or arity (`Pool<Item>.Rent()`
+    and ``Pool`1.Rent`` -> Pool.Rent), `::` and `/` as dots."""
+    raw = (name or "").split("(", 1)[0].split("!", 1)[-1].replace("::", ".").replace("/", ".")
+    prev = None
+    while prev != raw:
+        prev, raw = raw, re.sub(r"<[^<>]*>", "", raw)
+    return re.sub(r"`\d+", "", raw).strip(". ")
 
 
 def import_reports(paths: Iterable[str], G, root: str, store: Path) -> dict:

@@ -7,6 +7,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
 from lynx import vendor_docs as vd
 
 
@@ -108,3 +110,38 @@ def test_the_file_hook_and_describe_symbol_name_the_docs(tmp_path):
                                                                  "start_line": 3, "end_line": 10}],
                                                  "vendor_docs": found})
     assert "OUTSIDE APIS IT CALLS, WITH THEIR DOCS:" in text and "DEPRECATED" in text
+
+
+@pytest.mark.parametrize("url, body, deprecated", [
+    ("https://d.example/Object.FindFirstObjectByType.html",
+     "# Object.FindFirstObjectByType\n\nReplaces the deprecated Object.FindObjectOfType.", False),
+    ("https://d.example/system.net.http.httpclient",
+     "# HttpClient\n\nUnlike the obsolete WebClient, HttpClient is async.", False),
+    ("https://d.example/Grid.Bake.html", "# Grid.Bake\n\nThe parameter `mode` is deprecated.", False),
+    ("https://d.example/Object.FindFirstObjectByType.html",
+     "# Object.FindFirstObjectByType\n\nObject.FindObjectOfType is deprecated: call this one.", False),
+    ("https://d.example/Grid.Build.html", "# Grid.Build\n\nThis replaces Grid.Bake, which is deprecated.", False),
+    ("https://d.example/Grid.Bake.html", "# Grid.Bake\n\nThis method is deprecated; use Grid.Build.", True),
+    ("https://d.example/system.net.webclient",
+     "# WebClient\n\n```\n[System.Obsolete(\"Use HttpClient\")]\npublic class WebClient\n```", True),
+    ("https://d.example/os.html", "# os\n\n" + "".join(f"os.f{i}(x)\n\n" for i in range(8))
+     + "os.f3 is deprecated.", False),
+])
+def test_only_the_page_s_own_api_is_deprecated_by_its_words(tmp_path, url, body, deprecated):
+    _page(tmp_path / "d", "p.md", url, body)
+    assert vd.read_pages(tmp_path / "d")[0]["deprecated"] is deprecated
+
+
+def test_mdn_names_other_languages_references_and_guesses(tmp_path):
+    _page(tmp_path / "mdn", "qs.md", "https://developer.mozilla.org/en-US/docs/Web/API/Document/querySelector",
+          "# querySelector\n\nReturns the first Element.")
+    _page(tmp_path / "mdn", "ts.md", "https://d.example/elements", "# Element: toggleAttribute() method\n\nToggles.")
+    assert [p["names"] for p in vd.read_pages(tmp_path / "mdn")] == [["Document.querySelector"],
+                                                                      ["Element.toggleAttribute"]]
+    got = [r for _l, r in vd.refs_in("std::regex_match(s); ptr->Foo(); $db->query(); x = 1  # Physics.Raycast\n")]
+    assert got == ["std.regex_match", "ptr.Foo", "db.query"]
+    index = vd.Index(vd.read_pages(_docs(tmp_path) / "unity" / "_dump"))
+    (tmp_path / "a.cs").write_text("var o = Object.FindObjectOfType<Car>();\nvar p = helper.FindObjectOfType();\n",
+                                   encoding="utf-8")
+    uses = vd.deprecated_uses(str(tmp_path), ["a.cs"], index)
+    assert [(u["line"], u["uses"]) for u in uses] == [(1, 1)], "a use tied by its member's name alone is no claim"

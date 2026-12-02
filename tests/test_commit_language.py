@@ -107,3 +107,21 @@ def test_several_commit_languages_are_one_rule_in_any_order():
     assert hs.fix_pattern("it,en").pattern == both.pattern
     assert hs.GitHistory(".", "x.sqlite", commit_language="it, en").commit_language == "en,it", \
         "one key in the store, whatever the order"
+
+
+def test_routes_and_a_ship_s_course_are_no_fix():
+    it = hs.fix_pattern("it")
+    assert it.search("il menu rotto alla seconda apertura") and it.search("i link rotti del README")
+    assert not it.search("aggiunta calcolo rotte API") and not it.search("la rotta della nave")
+
+
+@needs_git
+def test_a_read_that_skips_the_update_works_on_a_store_never_updated(tmp_path):
+    root = tmp_path / "repo"
+    root.mkdir()
+    (root / "a.py").write_text("x = 1\n", encoding="utf-8")
+    _git(root, "init", "-q", "-b", "main")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "start")
+    h = hs.GitHistory(root, tmp_path / "h.sqlite")
+    assert h.recent("a.py", update=False) == [] and h.summary("a.py", update=False)["commits"] == 0

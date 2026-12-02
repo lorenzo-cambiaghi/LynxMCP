@@ -203,3 +203,26 @@ def test_lynx_ci_fails_the_rules_gate_on_a_rule_the_change_breaks(tmp_path):
     assert r["failed"] == ["rules"] and r["gates"]["rules"]["broken"] >= 1
     assert any(x["ruleId"].startswith("rules/") for x in ci.sarif(r)["runs"][0]["results"])
     assert "Dependency rules" in ci.summary(r)
+
+
+def test_a_rule_is_marked_between_groups_of_loose_files_and_groups_by_name():
+    from lynx.manager.ui.architecture import mark_rules
+    tree = {"src/*": {}, "src/Net.*": {}, "lib": {}}
+    under = {"src/*": ["src/main.py", "src/util.py"], "src/Net.*": ["src/NetClient.cs", "src/NetServer.cs"],
+             "lib": ["lib/core.py"]}
+    roll = SimpleNamespace(tree=tree, files_under=lambda t: under[t])
+    edges = [{"a": "src/*", "b": "src/Net.*"}, {"a": "src/*", "b": "lib"}]
+    mark_rules(edges, {("src/main.py", "src/NetServer.cs"): {"no server from main"}}, roll)
+    assert [e.get("rule") for e in edges] == [["no server from main"], None]
+
+
+def test_a_rule_s_leading_stars_match_at_the_top():
+    assert st._match("internal/a.py", ["**/internal/**"]) and st._match("x/internal/a.py", ["**/internal/**"])
+    assert not st._match("external/a.py", ["**/internal/**"])
+
+
+def test_flows_follows_the_depth_asked_and_its_own_by_default(tmp_path):
+    root, layer = _repo(tmp_path, APP)
+    _text, one = st.run(layer.graph, str(root), "flows", "app", symbol="main", depth=1)
+    _text, default = st.run(layer.graph, str(root), "flows", "app", symbol="main", depth=0)
+    assert (one["depth"], default["depth"]) == (1, st.FLOW_DEPTH)

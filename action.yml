@@ -24,10 +24,10 @@ inputs:
     description: "The share of changed lines the tests must run, for the coverage gate."
     default: ""
   comment:
-    description: "Post the summary as a pull request comment (needs pull-requests write permission)."
+    description: "Post the summary as a pull request comment, edited in place on later runs (needs pull-requests write permission; skipped for a pull request from a fork)."
     default: "true"
   upload-sarif:
-    description: "Upload the SARIF file to code scanning (needs security-events write permission)."
+    description: "Upload the SARIF file to code scanning (needs security-events write permission; a refused upload does not fail the job)."
     default: "true"
 
 outputs:
@@ -53,8 +53,26 @@ runs:
         LYNX_FAIL_ON: ${{ inputs.fail-on }}
         LYNX_COVERAGE: ${{ inputs.coverage-report }}
         LYNX_MIN_COVERAGE: ${{ inputs.min-coverage }}
+        LYNX_BEFORE: ${{ github.event.before }}
       run: |
+        # The commit the change starts from: the pull request's base branch,
+        # or on a push the commit the branch was at. A shallow checkout has
+        # no merge base with it, so the history comes in full.
+        base=""
+        if [ -n "$GITHUB_BASE_REF" ]; then
+          git fetch --quiet --no-tags origin "+refs/heads/$GITHUB_BASE_REF:refs/remotes/origin/$GITHUB_BASE_REF" || true
+          base="origin/$GITHUB_BASE_REF"
+        elif [ "$GITHUB_EVENT_NAME" = "push" ] && [ -n "$LYNX_BEFORE" ] && [ -z "${LYNX_BEFORE//0/}" ]; then
+          base=""  # a new branch: nothing before it
+        elif [ "$GITHUB_EVENT_NAME" = "push" ] && [ -n "$LYNX_BEFORE" ]; then
+          git fetch --quiet --no-tags origin "$LYNX_BEFORE" || true
+          base="$LYNX_BEFORE"
+        fi
+        if [ -n "$base" ] && [ "$(git rev-parse --is-shallow-repository)" = "true" ]; then
+          git fetch --quiet --no-tags --unshallow origin || true
+        fi
         args=(ci . --fail-on "$LYNX_FAIL_ON" --sarif lynx.sarif --summary lynx-summary.md --json)
+        if [ -n "$base" ]; then args+=(--base "$base"); fi
         if [ -n "$LYNX_COVERAGE" ]; then args+=(--coverage "$LYNX_COVERAGE"); fi
         if [ -n "$LYNX_MIN_COVERAGE" ]; then args+=(--min-coverage "$LYNX_MIN_COVERAGE"); fi
         set +e
@@ -68,20 +86,31 @@ runs:
 
     - name: Upload SARIF
       if: always() && inputs.upload-sarif == 'true' && hashFiles('lynx.sarif') != ''
+      continue-on-error: true
       uses: github/codeql-action/upload-sarif@v3
       with:
         sarif_file: lynx.sarif
         category: lynx
 
     - name: Comment on the pull request
-      if: always() && inputs.comment == 'true' && github.event_name == 'pull_request' && hashFiles('lynx-summary.md') != ''
+      if: >-
+        always() && inputs.comment == 'true' && github.event_name == 'pull_request'
+        && github.event.pull_request.head.repo.full_name == github.repository && hashFiles('lynx-summary.md') != ''
+      continue-on-error: true
       shell: bash
       env:
         GH_TOKEN: ${{ github.token }}
         PR: ${{ github.event.pull_request.number }}
       run: |
-        gh pr comment "$PR" --body-file lynx-summary.md --edit-last 2>/dev/null \
-          || gh pr comment "$PR" --body-file lynx-summary.md
+        # Lynx's own comment, found by the marker its summary starts with: a
+        # later run edits it, and no other comment is ever touched.
+        id=$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$PR/comments" \
+          --jq '.[] | select(.body | startswith("<!-- lynx-ci -->")) | .id' | tail -n 1)
+        if [ -n "$id" ]; then
+          gh api --method PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$id" -F body=@lynx-summary.md > /dev/null
+        else
+          gh pr comment "$PR" --body-file lynx-summary.md
+        fi
 
     - name: Fail on a gate
       if: steps.lynx.outputs.exit != '0'

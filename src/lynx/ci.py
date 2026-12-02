@@ -28,7 +28,9 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import tempfile
+from collections import Counter
 from pathlib import Path
 from typing import Optional
 
@@ -79,13 +81,15 @@ def _key(f: dict) -> tuple:
     return f["rule"], f["path"], (f.get("symbol") or "").rsplit(".", 1)[-1]
 
 
-def base_keys(root: str, point: str, files: dict, view: dict) -> set:
-    """The findings each changed file had at `point` (the commit the change
-    left), from its content there, parsed with the same rules. A file new
-    in the change had none."""
+def base_keys(root: str, point: str, files: dict, view: dict) -> Counter:
+    """How many findings of each key each changed file had at `point` (the
+    commit the change left), from its content there, parsed with the same
+    rules: a count, since two methods of one file can share a key. A file
+    new in the change had none."""
     import subprocess
+    from .chunking import sfc_mask
     from .findings import detect, file_facts
-    keys = set()
+    keys: Counter = Counter()
     for rel, f in files.items():
         lang = (view["files"].get(rel) or {}).get("lang")
         if not lang or f.get("status") == "A":
@@ -95,7 +99,7 @@ def base_keys(root: str, point: str, files: dict, view: dict) -> set:
         if got.returncode != 0:
             continue
         try:
-            fx = file_facts(got.stdout, lang)
+            fx = file_facts(sfc_mask(old, got.stdout), lang)  # a component: its script
         except Exception:  # a grammar this build lacks: no base word on the file
             continue
         bview = {"files": {rel: {"abs": "", "lang": lang, "classes": [(c["s"], c["e"], c["name"], f"base:{c['name']}")
@@ -103,13 +107,47 @@ def base_keys(root: str, point: str, files: dict, view: dict) -> set:
                                  "functions": [(x["s"], x["e"], x["name"], f"base:{x['name']}")
                                                for x in fx["functions"]]}},
                  "imports": set(), "weight": {}}
-        keys |= {_key(x) for x in detect(bview, {rel: fx}) if x["rule"] not in _NEVER_NEW}
+        keys.update(_key(x) for x in detect(bview, {rel: fx}) if x["rule"] not in _NEVER_NEW)
     return keys
 
 
-def run(root: str, *, base: Optional[str] = None, storage: Optional[str] = None, days: int = 180,
-        coverage_report: Optional[str] = None, min_coverage: Optional[float] = None,
-        fail_on: tuple = ("secrets",), dead: bool = True, drift: bool = True, commit_language: str = "en") -> dict:
+def split_new(findings: list, live: dict, ranges: dict, before: Counter, G) -> tuple:
+    """(new, touched): a finding of a changed file is new when its file had
+    fewer of its key at the base, the ones in the changed lines first; else
+    touched when the change touches its lines. A block repeated in another
+    file is new only in the lines the change wrote: the base is read one
+    file at a time, so it never holds the other place."""
+    new, touched, mine = [], [], {}
+    for f in findings:
+        if f["path"] in live and f["rule"] not in _NEVER_NEW:
+            mine.setdefault(_key(f), []).append(f)
+    for key, group in mine.items():
+        if key[0] == "duplicated_block" and not before[key]:
+            new += [f for f in group if in_change(f, ranges, G)]
+            continue
+        group = sorted(group, key=lambda f: not in_change(f, ranges, G))
+        surplus = max(0, len(group) - before[key])
+        new += group[:surplus]
+        touched += [f for f in group[surplus:] if in_change(f, ranges, G)]
+    order = {id(f): i for i, f in enumerate(findings)}
+    return sorted(new, key=lambda f: order[id(f)]), sorted(touched, key=lambda f: order[id(f)])
+
+
+def run(root: str, *, storage: Optional[str] = None, **kw) -> dict:
+    """The checks of a change, in `storage` or in a folder of its own that
+    goes when they are done."""
+    if storage:
+        return _run(root, Path(storage), **kw)
+    where = Path(tempfile.mkdtemp(prefix="lynx-ci-"))
+    try:
+        return _run(root, where, **kw)
+    finally:
+        shutil.rmtree(where, ignore_errors=True)
+
+
+def _run(root: str, where: Path, *, base: Optional[str] = None, days: int = 180,
+         coverage_report: Optional[str] = None, min_coverage: Optional[float] = None,
+         fail_on: tuple = ("secrets",), dead: bool = True, drift: bool = True, commit_language: str = "en") -> dict:
     from . import health, secret_scan
     from .change_risk import assess, read_diff
     from .config import scan_codebase
@@ -121,7 +159,6 @@ def run(root: str, *, base: Optional[str] = None, storage: Optional[str] = None,
     root = os.path.normpath(os.path.abspath(root))
     scan = scan_codebase(root)
     exts, ignored = scan["extensions"], scan["ignored_path_fragments"]
-    where = Path(storage) if storage else Path(tempfile.mkdtemp(prefix="lynx-ci-"))
     layer = GraphLayer(storage_dir=where / "graph", codebase_path=Path(root), supported_extensions=exts,
                        ignored_path_fragments=ignored)
     layer.rebuild(force=False)
@@ -141,8 +178,18 @@ def run(root: str, *, base: Optional[str] = None, storage: Optional[str] = None,
         cov = Coverage(store_for(where), root)
     out["new"], out["touched"] = [], []
     live: dict = {}
+    point = ""
     if base:
         import subprocess
+        point = subprocess.run(["git", "-C", root, "merge-base", base, "HEAD"], capture_output=True,
+                               text=True).stdout.strip()
+        if not point:
+            # No common commit (a shallow clone, a base not fetched): every
+            # finding would look new, so the change stays unjudged and the
+            # answer says why.
+            out["base_error"] = (f"no commit in common with {base}: the clone is shallow or the base was not "
+                                 "fetched (fetch the full history)")
+    if point:
         diff = read_diff(root, base)
         live = {p: f for p, f in diff["files"].items() if f["status"] != "D"}
         ranges = {p: f["ranges"] for p, f in live.items() if f.get("ranges")}
@@ -151,18 +198,8 @@ def run(root: str, *, base: Optional[str] = None, storage: Optional[str] = None,
             got = cov.changed_lines(code_ranges(diff["files"]))
             got["percent"] = round(100 * got["covered"] / got["coverable"], 1) if got["coverable"] else None
             out["coverage"] = got
-        point = subprocess.run(["git", "-C", root, "merge-base", base, "HEAD"], capture_output=True,
-                               text=True).stdout.strip()
-        before = base_keys(root, point, live, health_view(G, root)) if point else set()
-        # New: a finding of a changed file its version at the base did not
-        # have. Touched: one it had, in lines the change touches.
-        for f in out["findings"]:
-            if f["path"] not in live or f["rule"] in _NEVER_NEW:
-                continue
-            if _key(f) not in before:
-                out["new"].append(f)
-            elif in_change(f, ranges, G):
-                out["touched"].append(f)
+        before = base_keys(root, point, live, health_view(G, root))
+        out["new"], out["touched"] = split_new(out["findings"], live, ranges, before, G)
     out["secrets"] = secret_scan.scan_tree(root, ignored=ignored, risky=True,
                                            baseline=secret_scan.load_baseline(root))
     if dead:
@@ -176,7 +213,7 @@ def run(root: str, *, base: Optional[str] = None, storage: Optional[str] = None,
     out["rules"] = check_rules(G, root, rules, limit=10 ** 6) if rules else {"rules": 0, "violations": [], "total": 0}
     # With a base, the gate is the change's: the rules broken from the files
     # it changed. Without one, every violation counts.
-    changed_files = set(live) if base else None
+    changed_files = set(live) if point else None
     broken = [v for v in out["rules"]["violations"] if changed_files is None or v["file"] in changed_files]
     gates = {"rules": {"failed": bool(broken), "broken": len(broken), "total": out["rules"]["total"],
                        "checked": bool(rules)}}
@@ -184,7 +221,7 @@ def run(root: str, *, base: Optional[str] = None, storage: Optional[str] = None,
                         "known": sum(1 for s in out["secrets"]["secrets"] if s.get("known"))}
     serious = [f for f in out["new"] if f["severity"] in ("high", "medium")]
     gates["findings"] = {"failed": bool(serious), "new": len(out["new"]), "serious": len(serious),
-                         "checked": base is not None}
+                         "checked": base is not None and "base_error" not in out}
     pct = (out.get("coverage") or {}).get("percent")
     gates["coverage"] = {"failed": min_coverage is not None and pct is not None and pct < min_coverage,
                          "percent": pct, "min": min_coverage, "checked": pct is not None}
@@ -289,10 +326,13 @@ def summary(r: dict) -> str:
         return "passes"
 
     verdict = "checks failed: " + ", ".join(r["failed"]) if r["failed"] else "checks passed"
-    lines = [f"### Lynx: {verdict}", "", "| Check | Result | |", "|---|---|---|"]
+    # The marker the action finds its own comment by, to edit it on the next run.
+    lines = ["<!-- lynx-ci -->", f"### Lynx: {verdict}", "", "| Check | Result | |", "|---|---|---|"]
     lines.append(f"| Secrets | {g['secrets']['new']} new, {g['secrets']['known']} in the baseline | "
                  f"{mark('secrets')} |")
-    if r.get("base"):
+    if r.get("base_error"):
+        lines.append(f"| Findings this change brings | {r['base_error']} | not checked |")
+    elif r.get("base"):
         lines.append(f"| Findings this change brings | {g['findings']['new']} ({g['findings']['serious']} high or "
                      f"medium); {len(r.get('touched') or ())} already there in lines it touches | "
                      f"{mark('findings')} |")
@@ -304,7 +344,7 @@ def summary(r: dict) -> str:
                      + f" | {mark('coverage')} |")
     if g["rules"]["checked"]:
         lines.append(f"| Dependency rules | {g['rules']['broken']} references "
-                     + ("from the changed files " if r.get("base") else "")
+                     + ("from the changed files " if r.get("base") and not r.get("base_error") else "")
                      + f"break them ({g['rules']['total']} in the whole source) | {mark('rules')} |")
     ch = r.get("change") or {}
     if ch.get("files"):

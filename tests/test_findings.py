@@ -48,6 +48,41 @@ def test_parameters_nesting_and_empty_catches_read_alike_in_each_language():
     assert (_fn(js, "f")["params"], _fn(js, "f")["swallowed"]) == (2, [2])
 
 
+# Each sample: a function of two parameters, an `if` inside an `if` (two
+# levels), and an empty catch where the language has one, on the line given.
+_SAMPLES = {
+    "kotlin": ("class A {\n  fun f(a: Int, b: Int = 2) {\n    if (a > 0) {\n      if (b > 0) { g() }\n    }\n"
+               "    try { g() } catch (e: Exception) { }\n  }\n}\n", "f", 6),
+    "objc": ("@implementation A\n- (void)f:(int)a b:(int)b {\n  if (a) {\n    if (b) { g(); }\n  }\n"
+             "  @try { g(); } @catch (NSException *e) { }\n}\n@end\n", "f", 6),
+    "c": ("void f(int a, int b) {\n  if (a) {\n    if (b) { g(); }\n  }\n}\n", "f", None),
+    "cpp": ("int *A::f(int a, int b) {\n  if (a) {\n    if (b) { g(); }\n  }\n  try { g(); } catch (...) { }\n"
+            "  return 0;\n}\n", "f", 5),
+    "ruby": ("class A\n  def f(a, b)\n    if a\n      if b\n        g\n      end\n    end\n    begin\n      g\n"
+             "    rescue StandardError\n    end\n  end\nend\n", "f", 10),
+    "swift": ("class A {\n  func f(a: Int, b: Int) {\n    if a > 0 {\n      if b > 0 { try? g() }\n    } else if b > 0 {\n"
+              "      g()\n    } else if a > 2 {\n      g()\n    }\n    do { try g() } catch { }\n  }\n}\n", "f", 10),
+    "scala": ("class A {\n  def f(a: Int, b: Int): Unit = {\n    if (a > 0) {\n      if (b > 0) { g() }\n    }\n"
+              "    try { g() } catch { case _: Exception => }\n  }\n}\n", "f", 6),
+    "lua": ("function f(a, b)\n  repeat\n    if b then g() end\n  until a\nend\n", "f", None),
+}
+
+
+@pytest.mark.parametrize("lang", sorted(_SAMPLES))
+def test_every_grammar_gives_names_parameters_nesting_and_empty_catches(lang):
+    src, name, catch_line = _SAMPLES[lang]
+    f = _fn(fd.file_facts(src.encode(), lang), name)
+    assert (f["params"], f["nest"]) == (2, 2), "an else if, Rust's x? and Swift's try are no level"
+    assert f["swallowed"] == ([catch_line] if catch_line else [])
+
+
+def test_the_code_inside_a_template_string_is_read():
+    for lang in ("javascript", "typescript"):
+        facts = fd.file_facts(b"function f(a) {\n  for (const x of a) {\n    const s = `n ${JSON.parse(x)}`;\n"
+                              b"    const t = `JSON.parse(${x})`;\n  }\n}\n", lang)
+        assert _fn(facts, "f")["hits"] == [["json_in_loop", "JSON.parse", 3]], lang
+
+
 def test_a_loop_rule_reads_the_loop_body_not_its_iterable_nor_a_comment_or_string():
     py = fd.file_facts(b"import re\n\ndef f(db, rows):\n"
                        b"    for row in db.execute('select 1'):\n        s = 're.compile(x)'  # re.compile(y)\n"

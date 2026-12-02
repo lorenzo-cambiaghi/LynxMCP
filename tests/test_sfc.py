@@ -76,3 +76,14 @@ def test_chunks_and_graph_nodes_of_a_component_sit_on_its_lines():
     assert svelte.get("remove") == 3
     astro = {n["label"]: n["start_line"] for n in extract_file("C:/site/index.astro", ASTRO)["nodes"]}
     assert astro.get("title") == 3
+
+
+def test_comments_front_matter_and_a_bom_are_read_as_the_compilers_read_them():
+    vue = b"<!-- <script>const fake = 1;</script> -->\n<script lang=\"ts\">export function real() {}</script>\n"
+    masked = chunking.sfc_mask("A.vue", vue)
+    assert b"real" in masked and b"fake" not in masked, "a commented-out block is no code"
+    astro = "﻿---\nconst x = \"<script>\";\n---\n<div>hi</div>\n<script>const y = 2;</script>\n".encode("utf-8")
+    masked = chunking.sfc_mask("P.astro", astro)
+    assert b"const x" in masked and b"const y" in masked and b"<div>" not in masked
+    front = b"---\nconst z = 1;\n---\n<script>const w = 2;</script>\n"
+    assert b"const z" not in chunking.sfc_mask("B.svelte", front), "front matter is Astro's only"

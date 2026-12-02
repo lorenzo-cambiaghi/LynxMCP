@@ -84,8 +84,8 @@ def _commands(text: str) -> list:
     out = []
     for line in text.splitlines():
         line = line.strip().lstrip("- ")
-        if line.startswith(("args=(ci ", 'args="ci ')):
-            body = line.split("(", 1)[1].rstrip(")") if line.startswith("args=(") else line.split('"', 2)[1]
+        if line.startswith(("args=(ci ", "set -- ci ")):
+            body = line.split("(", 1)[1].rstrip(")") if line.startswith("args=(") else line[len("set -- "):]
             out.append(shlex.split(body.replace('"$', '"X').replace("$", "X")))
     return out
 
@@ -105,3 +105,57 @@ def test_the_github_action_and_the_gitlab_template_call_flags_the_command_has():
     for flag in ("--sarif", "--summary", "--fail-on"):
         assert flag in action
     assert "--codequality" in gitlab
+
+
+def _params(name, n):
+    return f"    def {name}(self, " + ", ".join(f"p{i}" for i in range(n)) + "):\n        return 1\n"
+
+
+@needs_git
+def test_what_the_base_had_stays_the_base_s_across_files_languages_and_shared_names(tmp_path, monkeypatch):
+    from lynx import ci
+    root = tmp_path / "repo"
+    root.mkdir()
+    block = "".join(f"    total_{i} = items[{i}] * {i + 3} + offset\n" for i in range(fd.DUP_MIN_LINES + 2))
+    for name in ("a", "b"):
+        (root / f"{name}.py").write_text(f"def dup_{name}(items, offset):\n{block}    return 0\n", encoding="utf-8")
+    (root / "mod.cpp").write_text("void f() {\n  try { g(); } catch (...) { }\n}\n", encoding="utf-8")
+    n = fd.MANY_PARAMETERS[0]
+    (root / "dual.py").write_text("class A:\n" + _params("process", n) + "\n\nclass B:\n" + _params("process", 1),
+                                  encoding="utf-8")
+    _git(root, "init", "-q", "-b", "main")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "start")
+    _git(root, "checkout", "-q", "-b", "feature")
+    (root / "a.py").write_text("# a comment\n" + (root / "a.py").read_text(encoding="utf-8"), encoding="utf-8")
+    (root / "mod.cpp").write_text("// a comment\n" + (root / "mod.cpp").read_text(encoding="utf-8"), encoding="utf-8")
+    (root / "dual.py").write_text("class A:\n" + _params("process", n) + "\n\nclass B:\n" + _params("process", n),
+                                  encoding="utf-8")
+    _git(root, "commit", "-qam", "feature")
+    monkeypatch.setattr("tempfile.tempdir", str(tmp_path / "tmp"))
+    (tmp_path / "tmp").mkdir()
+    r = ci.run(str(root), base="main", fail_on=("findings",), dead=False, drift=False)
+    new = {(f["rule"], f["path"], f["line"]) for f in r["new"]}
+    assert new == {("many_parameters", "dual.py", 7)}, "B.process grew; A.process, the copy and the catch were there"
+    assert list((tmp_path / "tmp").iterdir()) == [], "the run's own folder goes with it"
+
+
+@needs_git
+def test_without_a_common_commit_the_findings_stay_unjudged_and_the_comment_is_found_by_its_marker(tmp_path):
+    from lynx import ci
+    root = tmp_path / "repo"
+    root.mkdir()
+    (root / "m.py").write_text(_deep("old", fd.DEEP_NESTING[0]), encoding="utf-8")
+    _git(root, "init", "-q", "-b", "main")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "start")
+    _git(root, "checkout", "-q", "--orphan", "other")
+    _git(root, "commit", "-q", "-m", "unrelated")
+    _git(root, "checkout", "-q", "main")
+    r = ci.run(str(root), base="other", storage=str(tmp_path / "s"), fail_on=("findings",), dead=False, drift=False)
+    assert r["new"] == [] and not r["gates"]["findings"]["checked"] and "shallow" in r["base_error"]
+    text = ci.summary(r)
+    marker = text.splitlines()[0]
+    assert marker.startswith("<!--") and "shallow" in text
+    action = (REPO / "action.yml").read_text(encoding="utf-8")
+    assert f'startswith("{marker}")' in action, "the action edits the comment the summary marks, no other"

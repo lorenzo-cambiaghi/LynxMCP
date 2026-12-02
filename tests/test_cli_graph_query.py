@@ -698,3 +698,9 @@ def test_graph_query_and_status_read_the_graph_alone(tmp_path, monkeypatch, caps
     assert "main" in capsys.readouterr().out
     assert cli_main(["graph", "status", "--config", str(cfg)]) == 0
     assert "nodes:" in capsys.readouterr().out
+
+
+def test_neighbors_without_a_depth_takes_one_hop():
+    mgr = _FakeManager()
+    run_graph_query(mgr, "demo", "neighbors", symbol="helper")
+    assert mgr.calls[0][1]["depth"] == 1, "0 is each operation's own default"

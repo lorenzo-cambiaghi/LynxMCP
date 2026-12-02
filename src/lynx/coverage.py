@@ -29,6 +29,7 @@ import os
 import re
 import time
 import xml.etree.ElementTree as ET
+from collections import Counter
 from pathlib import Path
 from typing import Iterable, Optional
 
@@ -116,6 +117,11 @@ def read_cobertura(text: str) -> dict:
                 if os.path.exists(os.path.join(src, name)):
                     path = os.path.join(src, name)
                     break
+            else:
+                if len(sources) == 1:
+                    # A report from another machine: its one folder still tells
+                    # `pkg_a/utils.py` from `pkg_b/utils.py`.
+                    path = sources[0].rstrip("/\\") + "/" + name.replace("\\", "/")
         for line in cls.iter("line"):
             try:
                 _add(out, path, int(line.get("number", 0)), int(line.get("hits", 0)))
@@ -199,7 +205,11 @@ def read_report(path: str) -> tuple:
 def map_paths(report_paths: Iterable[str], root: str, source_files: Iterable[str]) -> dict:
     """report path -> source-relative path, for the paths that name a file
     of the source: the file under the root, or the one named by the longest
-    tail that names one source file and only one."""
+    tail that names one source file and only one. A tail of a path with
+    folders has two parts at least: `.nuget/.../SomeLib/Utils.cs` is not the
+    source's `src/app/Utils.cs`. A file at the source's top matches by name
+    only in the folder the other matches put the source in (the CI's
+    checkout)."""
     root = os.path.normcase(os.path.normpath(os.path.abspath(root)))
     by_tail: dict = {}
     for rel in source_files:
@@ -207,6 +217,8 @@ def map_paths(report_paths: Iterable[str], root: str, source_files: Iterable[str
         for k in range(1, len(parts) + 1):
             by_tail.setdefault("/".join(parts[-k:]), []).append(rel)
     out = {}
+    roots: Counter = Counter()  # the folders the matched files put the source in
+    at_top: list = []
     for rp in report_paths:
         norm = rp.replace("\\", "/")
         if os.path.isabs(rp) or re.match(r"^[A-Za-z]:/", norm):
@@ -220,14 +232,51 @@ def map_paths(report_paths: Iterable[str], root: str, source_files: Iterable[str
                     out[rp] = exact[0]
                 continue
         parts = norm.lower().strip("/").split("/")
-        for k in range(len(parts), 0, -1):
+        for k in range(len(parts), 0 if len(parts) == 1 else 1, -1):
             hits = by_tail.get("/".join(parts[-k:]))
             if hits and len(hits) == 1:
                 out[rp] = hits[0]
+                roots[tuple(parts[:-k])] += 1
                 break
-            if hits and len(hits) > 1:
-                continue
+        else:
+            if len(parts) > 1:
+                at_top.append((rp, parts))
+    for rp, parts in at_top:
+        hits = [h for h in by_tail.get(parts[-1]) or () if "/" not in h.replace("\\", "/")]
+        if len(hits) == 1 and roots.get(tuple(parts[:-1])):
+            out[rp] = hits[0]
     return out
+
+
+def same_as_at(root: str, rels: Iterable[str], when: float) -> set:
+    """The files whose content is the one the repository's HEAD held at
+    `when` (from the reflog): a checkout after a test run touches a file
+    without changing it. Out of git, or with no reflog, none."""
+    import subprocess
+    rels = sorted(rels)
+    try:
+        log = subprocess.run(["git", "-C", root, "reflog", "--date=unix", "--format=%H %gd"], capture_output=True,
+                             text=True, timeout=30)
+        head = None
+        for line in log.stdout.splitlines():
+            sha, _, ref = line.partition(" ")
+            m = re.search(r"@\{(\d+)\}", ref)
+            if m and int(m.group(1)) <= when:
+                head = sha
+                break
+        if head is None:
+            return set()
+        tree = subprocess.run(["git", "-C", root, "-c", "core.quotepath=off", "ls-tree", "-r", head],
+                              capture_output=True, text=True, timeout=60)
+        then = {}
+        for line in tree.stdout.splitlines():
+            meta, _, path = line.partition("\t")
+            then[path] = meta.split()[-1]
+        now = subprocess.run(["git", "-C", root, "hash-object", "--stdin-paths"], input="\n".join(rels),
+                             capture_output=True, text=True, timeout=60).stdout.split()
+    except (OSError, subprocess.SubprocessError):
+        return set()
+    return {rel for rel, blob in zip(rels, now) if then.get(rel) == blob}
 
 
 def import_report(reports, root: str, source_files: Iterable[str], store: Path) -> dict:
@@ -251,18 +300,26 @@ def import_report(reports, root: str, source_files: Iterable[str], store: Path) 
         mapping = map_paths(raw.keys(), root, files)
         in_reports.update(raw)
         unmatched.update(set(raw) - set(mapping))
+        touched = set()
         for rp, rel in mapping.items():
             try:
                 if os.path.getmtime(os.path.join(root, rel)) > written + 2:
-                    after.add(rel)
-                    continue
+                    touched.add(rel)
             except OSError:
+                touched.add(rel)
+        same = same_as_at(root, touched, written) if touched else set()
+        for rp, rel in mapping.items():
+            if rel in touched and rel not in same:
+                after.add(rel)
                 continue
             lines = kept.setdefault(rel, {"sha256": _sha(os.path.join(root, rel)), "lines": {}})["lines"]
             for line, hits in raw[rp].items():
                 lines[str(line)] = max(lines.get(str(line), 0), hits)
     paths = [os.path.abspath(r) for r in reports]
-    label = paths[0] if len(paths) == 1 else f"{os.path.commonpath(paths)} ({len(paths)} reports)"
+    try:
+        label = paths[0] if len(paths) == 1 else f"{os.path.commonpath(paths)} ({len(paths)} reports)"
+    except ValueError:  # reports on two drives
+        label = f"{len(paths)} reports"
     data = {"report": label, "reports": paths, "format": "+".join(fmts), "imported_at": time.time(),
             "report_time": max(os.path.getmtime(r) for r in reports), "files": kept}
     store.parent.mkdir(parents=True, exist_ok=True)
@@ -421,7 +478,13 @@ def discover(root: str) -> list:
 
     unity = found(DISCOVER[:1])
     if unity:
-        return [str(p) for p in unity]
+        # Unity keeps every run (TestCoverageResults_0000.xml, _0001, ...): the
+        # newest of each folder (EditMode, PlayMode), not the old runs too.
+        newest: dict = {}
+        for p in unity:
+            if p.parent not in newest or p.stat().st_mtime > newest[p.parent].stat().st_mtime:
+                newest[p.parent] = p
+        return sorted(str(p) for p in newest.values())
     rest = found(DISCOVER[1:])
     return [str(max(rest, key=lambda p: p.stat().st_mtime))] if rest else []
 

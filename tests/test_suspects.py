@@ -31,8 +31,10 @@ def test_a_symptom_names_the_frames_of_its_trace_and_its_identifiers():
 
 
 def _commit(h, ts, subject, files, contexts=(), text=()):
-    return {"hash": h * 40, "ts": ts, "author": "a", "subject": subject, "files": files,
-            "contexts": list(contexts), "text": list(text), "lines": len(text)}
+    c = {"hash": h * 40, "ts": ts, "author": "a", "subject": subject, "files": files,
+         "contexts": list(contexts), "text": list(text), "lines": len(text)}
+    sp._finish(c)  # as load_commits leaves it
+    return c
 
 
 def test_the_ranks_of_every_signal_fuse_and_say_why():
@@ -130,3 +132,39 @@ def test_the_command_and_the_history_tool_answer_with_the_suspects(tmp_path, cap
     blocks = content[0] if isinstance(content, tuple) else content
     assert blocks[0].text.startswith("Suspects among") and m.asked == [("cart total skips an item", 30)], \
         "a symptom asks for suspects, over 30 days unless told"
+
+
+@needs_git
+def test_the_commits_keep_quoted_paths_and_ignore_the_diff_prefix_settings(tmp_path):
+    root = tmp_path / "repo"
+    root.mkdir()
+    _git(root, "init", "-q", "-b", "main")
+    _git(root, "config", "diff.noprefix", "true")
+    (root / "café.py").write_text("def total():\n    return 1\n", encoding="utf-8")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "start")
+    (root / "café.py").write_text("def total():\n    return 2\n", encoding="utf-8")
+    _git(root, "commit", "-qam", "change the total")
+    (root / "café.py").write_text("def total():\n    return 1\n", encoding="utf-8")
+    _git(root, "commit", "-qam", "fix: the total is one")
+    commits = sp.load_commits(str(root))
+    assert [list(c["files"]) for c in commits] == [["café.py"]] * 3
+    assert sp._blamed(str(root), commits[0]) == commits[1]["hash"]
+
+
+def test_the_frames_of_node_dotnet_and_java_traces_each_read_once():
+    js = "    at async App.handle (file:///app/src/index.js:42:10)\n"
+    assert [(f["func"], f["file"], f["line"]) for f in sp.parse_symptom(js)["frames"]] == \
+        [("handle", "/app/src/index.js", 42)]
+    cs = "   at MyApp.Svc.Run(Int32 x) in C:\My Project\Svc.cs:line 88\n"
+    assert [(f["func"], f["file"], f["line"]) for f in sp.parse_symptom(cs)["frames"]] == \
+        [("Run", "C:/My Project/Svc.cs", 88)]
+    java = "\tat com.acme.Foo.bar(Foo.java:12)\n"
+    assert [(f["func"], f["file"], f["line"]) for f in sp.parse_symptom(java)["frames"]] == [("bar", "Foo.java", 12)]
+
+
+def test_a_commit_keeps_its_words_and_names_not_its_text():
+    c = _commit("t", 1, "rework the pool", {"app/pool.py": [(1, 2)]},
+                text=["def acquire_slot(self):", "    return self.free.pop()"] + ["cache.refill()"] * 50)
+    assert "text" not in c and "acquire_slot" in c["idents"]
+    assert (c["words"]["pool"], c["words"]["acquire"], c["words"]["refill"]) == (2, 1, 3), "up to 3 of a word"

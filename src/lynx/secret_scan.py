@@ -124,7 +124,7 @@ RISKY = {
         "go": r"\b(?:md5|sha1)\.(?:New|Sum)\s*\(", "php": r"(?<![\w.])(?:md5|sha1)\s*\("}),
 }
 RISKY_GROUP = {".py": "py", ".pyw": "py", ".cs": "cs", ".js": "js", ".jsx": "js", ".ts": "js", ".tsx": "js",
-               ".mjs": "js", ".cjs": "js", ".vue": "js", ".svelte": "js", ".java": "jvm", ".kt": "jvm",
+               ".mjs": "js", ".cjs": "js", ".vue": "js", ".svelte": "js", ".astro": "js", ".java": "jvm", ".kt": "jvm",
                ".scala": "jvm", ".go": "go", ".rb": "rb", ".php": "php"}
 _RISKY_COMPILED: dict = {}
 _COMMENT = {"py": ("#",), "rb": ("#",), "cs": ("//", "/*", "*"), "js": ("//", "/*", "*"), "jvm": ("//", "/*", "*"),
@@ -187,9 +187,37 @@ def scan_text(text: str, path: str) -> tuple:
 
 def _in_string(line: str, at: int) -> bool:
     """Whether a position of a line is inside a string literal that opened
-    on it: an odd number of quotes of one kind before it."""
-    head = line[:at].replace("\\\\", "").replace('\\"', "").replace("\\'", "")
-    return head.count('"') % 2 == 1 or head.count("'") % 2 == 1 or head.count("`") % 2 == 1
+    on it, walking the quotes in order: an apostrophe inside a double-quoted
+    string opens nothing."""
+    quote, i = None, 0
+    while i < at:
+        c = line[i]
+        if quote and c == "\\":
+            i += 2
+            continue
+        if quote:
+            if c == quote:
+                quote = None
+        elif c in "\"'`":
+            quote = c
+        i += 1
+    return quote is not None
+
+
+_LITERAL = re.compile(r"""(["'`])((?:\\.|(?!\1).)*)\1""")
+
+
+def _hint(line: str, keep: tuple) -> str:
+    """The line a risky-pattern hint shows, safe to print: every string
+    literal outside the pattern's own match shown as "...", and what a
+    secret rule matches masked, so a credential written on the same line
+    never leaves the scan."""
+    s, e = keep
+    out = _LITERAL.sub(lambda m: m.group(0) if m.start() < e and m.end() > s else m.group(1) + "..." + m.group(1),
+                       line)
+    for rx in _COMPILED.values():
+        out = rx.sub(lambda m: m.group(0).replace(m.group("v"), mask(m.group("v"))), out)
+    return out.strip()[:120]
 
 
 def risky_text(text: str, path: str) -> list:
@@ -210,7 +238,7 @@ def risky_text(text: str, path: str) -> list:
             m = rx.search(line)
             if m is None or ALLOW.search(line) or _in_string(line, m.start()):
                 continue
-            out.append({"rule": rule, "name": name, "path": path, "line": i, "code": stripped[:120]})
+            out.append({"rule": rule, "name": name, "path": path, "line": i, "code": _hint(line, m.span())})
     return out
 
 
@@ -296,8 +324,9 @@ def scan_history(root: str, *, baseline: Optional[set] = None, tree_prints: Opti
     commit that added each, and whether it is still in the tree."""
     baseline = baseline or set()
     tree_prints = tree_prints or set()
-    args = ["git", "-C", os.path.abspath(root), "log", "--all", "-p", "-U0", "--no-color", "--no-ext-diff",
-            "--format=%x00%H%x00%at%x00%an"]
+    from .history import DIFF_PREFIXES, diff_header_path
+    args = ["git", "-C", os.path.abspath(root), "-c", "core.quotepath=off", "log", "--all", "-p", "-U0", "--no-color",
+            "--no-ext-diff", *DIFF_PREFIXES, "--format=%x00%H%x00%at%x00%an"]
     if since:
         args.append(f"--since={since}")
     found, seen, commits = [], set(), 0
@@ -312,8 +341,7 @@ def scan_history(root: str, *, baseline: Optional[set] = None, tree_prints: Opti
                 commits += 1
                 continue
             if line.startswith("+++ "):
-                p = line[4:]
-                path = p[2:] if p.startswith("b/") else None
+                path = diff_header_path(line[4:], "b")
                 continue
             if line.startswith("@@"):
                 m = re.search(r"\+(\d+)", line)

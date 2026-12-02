@@ -163,7 +163,7 @@ def query_graph(
     symbol: str | None = None,
     target: str | None = None,
     relation_filter: str | None = None,
-    depth: int = 1,
+    depth: int = 0,  # 0: the operation's own default (neighbors 1, flows 5)
     limit: int = 50,
     max_hops: int = 8,
     top_n: int = 10,
@@ -218,6 +218,7 @@ def query_graph(
         return GraphQueryResult(True, op, text, {"operation": op, "source": source, "package": symbol})
 
     if op == "neighbors":
+        depth = depth or 1
         edges = manager.get_neighbors(
             source, symbol,
             relation_filter=relation_filter, depth=depth, limit=limit,

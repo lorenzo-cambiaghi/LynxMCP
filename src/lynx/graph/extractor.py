@@ -185,6 +185,21 @@ def _text(node, source: bytes) -> str:
     return source[node.start_byte : node.end_byte].decode("utf-8", errors="replace")
 
 
+def declared_name(d):
+    """The node a C or C++ declarator names, through pointers, references
+    and qualifiers: `int *A::f(int)` -> f."""
+    while d is not None:
+        inner = d.child_by_field_name("declarator")
+        if inner is None and d.type in ("pointer_declarator", "reference_declarator"):
+            inner = d.named_children[-1] if d.named_children else None
+        if inner is None:
+            break
+        d = inner
+    while d is not None and d.child_by_field_name("name") is not None:
+        d = d.child_by_field_name("name")
+    return d
+
+
 def _name_of(node, source: bytes) -> Optional[str]:
     """Best-effort symbol name extraction.
 
@@ -198,6 +213,11 @@ def _name_of(node, source: bytes) -> Optional[str]:
     nm = node.child_by_field_name("name")
     if nm is not None:
         return _text(nm, source)
+    if node.type == "function_definition" and node.child_by_field_name("declarator") is not None:
+        # C and C++ name a function inside its declarators.
+        nm = declared_name(node.child_by_field_name("declarator"))
+        if nm is not None:
+            return _text(nm, source)
     # Generic fallback: first child that looks like an identifier.
     for c in node.children:
         if c.type in ("identifier", "constant", "type_identifier",
