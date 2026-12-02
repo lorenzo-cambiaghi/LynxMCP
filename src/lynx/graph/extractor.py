@@ -35,7 +35,7 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Callable, Optional
 
-from ..chunking import parse_file, script_class_path
+from ..chunking import declared_name, parse_file, script_class_path
 from . import cs_recovery
 
 
@@ -185,21 +185,6 @@ def _text(node, source: bytes) -> str:
     return source[node.start_byte : node.end_byte].decode("utf-8", errors="replace")
 
 
-def declared_name(d):
-    """The node a C or C++ declarator names, through pointers, references
-    and qualifiers: `int *A::f(int)` -> f."""
-    while d is not None:
-        inner = d.child_by_field_name("declarator")
-        if inner is None and d.type in ("pointer_declarator", "reference_declarator"):
-            inner = d.named_children[-1] if d.named_children else None
-        if inner is None:
-            break
-        d = inner
-    while d is not None and d.child_by_field_name("name") is not None:
-        d = d.child_by_field_name("name")
-    return d
-
-
 def _name_of(node, source: bytes) -> Optional[str]:
     """Best-effort symbol name extraction.
 
@@ -216,8 +201,8 @@ def _name_of(node, source: bytes) -> Optional[str]:
     if node.type == "function_definition" and node.child_by_field_name("declarator") is not None:
         # C and C++ name a function inside its declarators.
         nm = declared_name(node.child_by_field_name("declarator"))
-        if nm is not None:
-            return _text(nm, source)
+        if nm:
+            return nm
     # Generic fallback: first child that looks like an identifier.
     for c in node.children:
         if c.type in ("identifier", "constant", "type_identifier",
@@ -2522,11 +2507,26 @@ def _cs_method_facts(fn, source: bytes, extends: Optional[str] = None) -> dict:
     return out
 
 
+# The characters an operator or a Ruby method name holds, as words in a
+# function's id, which keeps only letters, digits and underscores otherwise:
+# `operator==` and `operator+`, `A` and `~A`, `save` and `save!` are
+# different functions. Overloads, the same name twice, stay one node.
+_SYMBOL_WORDS = {"~": "tilde", "!": "bang", "?": "q", "=": "eq", "<": "lt", ">": "gt", "+": "plus", "-": "minus",
+                 "*": "star", "/": "slash", "%": "mod", "&": "amp", "|": "pipe", "^": "caret", "[": "lbr",
+                 "]": "rbr", "(": "lp", ")": "rp", ",": "comma"}
+
+
+def _id_name(name: str) -> str:
+    if name.startswith("<") and name.endswith(">"):  # <anonymous>: as before
+        return name
+    return "".join(f"_{_SYMBOL_WORDS[c]}_" if c in _SYMBOL_WORDS else c for c in name)
+
+
 def _emit_function(fn, name: str, container_path: list, file_path: str, id_stem: str,
                    nodes: list, edges: list, local_index: dict, function_bodies: list,
                    extra: Optional[dict] = None) -> None:
     qualified = ".".join(container_path + [name]) if container_path else name
-    node_id = _make_id(id_stem, qualified)
+    node_id = _make_id(id_stem, ".".join(container_path + [_id_name(name)]))
     nodes.append({
         "id": node_id,
         "label": qualified,

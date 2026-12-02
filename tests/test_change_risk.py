@@ -151,3 +151,13 @@ def test_a_name_with_a_space_a_deleted_file_and_an_untracked_binary(tmp_path):
     assert out["graph_behind"] == ["my file.py"]
     layer.update_file(str(root / "my file.py"))
     assert assess(str(root), layer.graph, None, indexed_sha=layer.indexed_sha256)["graph_behind"] == []
+
+
+@pytest.mark.parametrize("config", [(), ("diff.noprefix", "true"), ("diff.mnemonicPrefix", "true")])
+def test_the_diff_names_every_file_whatever_the_diff_settings(tmp_path, config):
+    root = _repo(tmp_path)
+    if config:
+        _git(root, "config", *config)
+    _git(root, "mv", "notes.md", "renamed notes.md")
+    _write(root, {"core/engine.py": ENGINE + "\n# edit\n", "app/main.py": MAIN + "\n# edit\n"})
+    assert sorted(read_diff(str(root))["files"]) == ["app/main.py", "core/engine.py", "renamed notes.md"]

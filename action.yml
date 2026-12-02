@@ -44,7 +44,9 @@ runs:
 
     - name: Install Lynx
       shell: bash
-      run: python -m pip install --quiet "${{ inputs.package }}"
+      env:
+        LYNX_PACKAGE: ${{ inputs.package }}
+      run: python -m pip install --quiet "$LYNX_PACKAGE"
 
     - name: Run the checks
       id: lynx
@@ -53,68 +55,80 @@ runs:
         LYNX_FAIL_ON: ${{ inputs.fail-on }}
         LYNX_COVERAGE: ${{ inputs.coverage-report }}
         LYNX_MIN_COVERAGE: ${{ inputs.min-coverage }}
+        LYNX_PR_BASE: ${{ github.event.pull_request.base.sha }}
         LYNX_BEFORE: ${{ github.event.before }}
       run: |
-        # The commit the change starts from: the pull request's base branch,
-        # or on a push the commit the branch was at. A shallow checkout has
-        # no merge base with it, so the history comes in full.
-        base=""
-        if [ -n "$GITHUB_BASE_REF" ]; then
-          git fetch --quiet --no-tags origin "+refs/heads/$GITHUB_BASE_REF:refs/remotes/origin/$GITHUB_BASE_REF" || true
-          base="origin/$GITHUB_BASE_REF"
-        elif [ "$GITHUB_EVENT_NAME" = "push" ] && [ -n "$LYNX_BEFORE" ] && [ -z "${LYNX_BEFORE//0/}" ]; then
-          base=""  # a new branch: nothing before it
-        elif [ "$GITHUB_EVENT_NAME" = "push" ] && [ -n "$LYNX_BEFORE" ]; then
-          git fetch --quiet --no-tags origin "$LYNX_BEFORE" || true
+        # The commit the change starts from, by its hash: on a pull request
+        # the base commit the event names, on a push the commit the branch was
+        # at, and none for a new branch, whose "before" is all zeros.
+        base="$LYNX_PR_BASE"
+        if [ -z "$base" ] && [ "$GITHUB_EVENT_NAME" = "push" ] && [ -n "${LYNX_BEFORE//0/}" ]; then
           base="$LYNX_BEFORE"
         fi
-        if [ -n "$base" ] && [ "$(git rev-parse --is-shallow-repository)" = "true" ]; then
-          git fetch --quiet --no-tags --unshallow origin || true
+        # Lynx reads half a year of history, which a shallow checkout lacks.
+        if [ -f "$(git rev-parse --git-dir)/shallow" ]; then
+          git fetch -q --unshallow --no-tags origin || true
         fi
-        args=(ci . --fail-on "$LYNX_FAIL_ON" --sarif lynx.sarif --summary lynx-summary.md --json)
+        # The base may sit on a branch the checkout did not fetch.
+        if [ -n "$base" ] && ! git cat-file -e "$base^{commit}" 2>/dev/null; then
+          git fetch -q --no-tags origin "$base" || true
+        fi
+        # The reports go to the runner's temp folder: the checkout stays as it was.
+        out="$RUNNER_TEMP/lynx"
+        mkdir -p "$out"
+        args=(ci . --fail-on "$LYNX_FAIL_ON" --sarif "$out/lynx.sarif" --summary "$out/lynx-summary.md" --json)
         if [ -n "$base" ]; then args+=(--base "$base"); fi
         if [ -n "$LYNX_COVERAGE" ]; then args+=(--coverage "$LYNX_COVERAGE"); fi
         if [ -n "$LYNX_MIN_COVERAGE" ]; then args+=(--min-coverage "$LYNX_MIN_COVERAGE"); fi
         set +e
-        lynx "${args[@]}" > lynx-result.json
+        lynx "${args[@]}" > "$out/lynx-result.json"
         code=$?
         set -e
         echo "exit=$code" >> "$GITHUB_OUTPUT"
-        failed=$(python -c "import json; print(','.join(json.load(open('lynx-result.json')).get('failed', [])))" 2>/dev/null || true)
+        failed=$(python -c "import json, sys; print(','.join(json.load(open(sys.argv[1])).get('failed', [])))" \
+          "$out/lynx-result.json" 2>/dev/null || true)
         echo "failed=$failed" >> "$GITHUB_OUTPUT"
-        cat lynx-summary.md >> "$GITHUB_STEP_SUMMARY" || true
+        if [ -s "$out/lynx.sarif" ]; then echo "sarif=$out/lynx.sarif" >> "$GITHUB_OUTPUT"; fi
+        if [ -s "$out/lynx-summary.md" ]; then
+          echo "summary=$out/lynx-summary.md" >> "$GITHUB_OUTPUT"
+          cat "$out/lynx-summary.md" >> "$GITHUB_STEP_SUMMARY"
+        fi
 
     - name: Upload SARIF
-      if: always() && inputs.upload-sarif == 'true' && hashFiles('lynx.sarif') != ''
+      if: always() && inputs.upload-sarif == 'true' && steps.lynx.outputs.sarif != ''
       continue-on-error: true
       uses: github/codeql-action/upload-sarif@v3
       with:
-        sarif_file: lynx.sarif
+        sarif_file: ${{ steps.lynx.outputs.sarif }}
         category: lynx
 
     - name: Comment on the pull request
       if: >-
         always() && inputs.comment == 'true' && github.event_name == 'pull_request'
-        && github.event.pull_request.head.repo.full_name == github.repository && hashFiles('lynx-summary.md') != ''
+        && github.event.pull_request.head.repo.full_name == github.repository && steps.lynx.outputs.summary != ''
       continue-on-error: true
       shell: bash
       env:
         GH_TOKEN: ${{ github.token }}
         PR: ${{ github.event.pull_request.number }}
+        SUMMARY: ${{ steps.lynx.outputs.summary }}
       run: |
         # Lynx's own comment, found by the marker its summary starts with: a
         # later run edits it, and no other comment is ever touched.
         id=$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$PR/comments" \
-          --jq '.[] | select(.body | startswith("<!-- lynx-ci -->")) | .id' | tail -n 1)
+          --jq '.[] | select((.body // "") | startswith("<!-- lynx-ci -->")) | .id' | tail -n 1)
         if [ -n "$id" ]; then
-          gh api --method PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$id" -F body=@lynx-summary.md > /dev/null
+          gh api --method PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$id" -F "body=@$SUMMARY" > /dev/null
         else
-          gh pr comment "$PR" --body-file lynx-summary.md
+          gh pr comment "$PR" --body-file "$SUMMARY"
         fi
 
     - name: Fail on a gate
       if: steps.lynx.outputs.exit != '0'
       shell: bash
+      env:
+        FAILED: ${{ steps.lynx.outputs.failed }}
+        CODE: ${{ steps.lynx.outputs.exit }}
       run: |
-        echo "Lynx gates failed: ${{ steps.lynx.outputs.failed }} (exit ${{ steps.lynx.outputs.exit }})"
+        echo "Lynx gates failed: $FAILED (exit $CODE)"
         exit 1

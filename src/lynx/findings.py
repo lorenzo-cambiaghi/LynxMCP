@@ -35,7 +35,7 @@ from .file_kinds import SECONDARY_SUFFIXES, is_test_path
 
 # Bump when what a file's facts hold changes: cached facts of another
 # version are computed again.
-VERSION = 3
+VERSION = 4
 
 SEVERITY = {"high": 3, "medium": 2, "low": 1}
 STATUSES = ("open", "acknowledged", "false_positive", "resolved")
@@ -307,10 +307,12 @@ def _body(fn):
 
 
 def _fn_name(fn) -> str:
-    from .graph.extractor import declared_name
+    from .chunking import declared_name
     name = fn.child_by_field_name("name")
     if name is None and fn.child_by_field_name("declarator") is not None:
-        name = declared_name(fn.child_by_field_name("declarator"))  # C, C++: as the graph names it
+        got = declared_name(fn.child_by_field_name("declarator"))  # C, C++: as the graph names it
+        if got:
+            return got
     if name is None:
         # Objective-C: the first part of the selector.
         name = next((c for c in fn.named_children if c.type == "identifier"), None)
@@ -321,11 +323,12 @@ def _fn_name(fn) -> str:
 
 def _params(fn) -> int:
     p = fn.child_by_field_name("parameters")
-    if p is None:
-        d = fn.child_by_field_name("declarator")
-        while d is not None and p is None:
-            p = d.child_by_field_name("parameters")
-            d = d.child_by_field_name("declarator")
+    if p is None and fn.child_by_field_name("declarator") is not None:
+        # C, C++: the parameters of the declarator nearest to the name, through
+        # `int&& f(int x)` and `int (*f(int x))(double)`.
+        from .chunking import declarator_parts
+        _name, d = declarator_parts(fn.child_by_field_name("declarator"))
+        p = d.child_by_field_name("parameters") if d is not None else None
     if p is None:
         p = next((c for c in fn.named_children if c.type == "function_value_parameters"), None)  # Kotlin
     if p is None:

@@ -107,6 +107,29 @@ def test_several_commit_languages_are_one_rule_in_any_order():
     assert hs.fix_pattern("it,en").pattern == both.pattern
     assert hs.GitHistory(".", "x.sqlite", commit_language="it, en").commit_language == "en,it", \
         "one key in the store, whatever the order"
+    assert hs.fix_key("it") == hs.fix_key("it,en,de") == "en,it" and hs.fix_key("de") == "en", \
+        "English always counts, and a language with no words of its own changes no rule"
+
+
+@needs_git
+def test_a_relabel_joins_a_transaction_its_caller_opened(tmp_path):
+    root = tmp_path / "repo"
+    root.mkdir()
+    (root / "a.py").write_text("x = 1\n", encoding="utf-8")
+    _git(root, "init", "-q", "-b", "main")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "correzione: x")
+    store = tmp_path / "h.sqlite"
+    hs.GitHistory(root, store).update()
+    italian = hs.GitHistory(root, store, commit_language="it")
+    db = italian._connect()
+    try:
+        db.execute("INSERT OR REPLACE INTO meta VALUES ('probe', '1')")  # an implicit transaction, open
+        italian._relabel_fixes(db)
+        db.commit()
+    finally:
+        db.close()
+    assert italian.summary("a.py", update=False)["fix_commits"] == 1
 
 
 def test_routes_and_a_ship_s_course_are_no_fix():

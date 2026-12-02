@@ -155,6 +155,9 @@ def test_a_dotnet_frame_with_generics_finds_its_function():
     assert rt.frame_name("MyNs.Pool<Item>.Rent(Int32 x)") == "MyNs.Pool.Rent"
     assert rt.frame_name("App!MyNs.Pool`1.Rent()") == "MyNs.Pool.Rent"
     assert rt.frame_name("Map<string, List<int>>::Get") == "Map.Get"
+    assert rt.frame_name("MyApp!MyNs.Loader+<LoadAsync>d__4.MoveNext()") == "MyNs.Loader.LoadAsync"
+    assert rt.frame_name("MyNs.Loader+<>c.<Run>b__3_0(Int32 x)") == "MyNs.Loader.Run"
+    assert rt.frame_name("MyNs.Outer+Inner.Go()") == "MyNs.Outer.Inner.Go"
 
 
 def test_tie_reads_the_frame_as_frame_name_does(tmp_path):

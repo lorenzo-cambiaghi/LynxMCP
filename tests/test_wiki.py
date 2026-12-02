@@ -126,7 +126,8 @@ def test_a_page_asks_the_history_store_without_running_git(tmp_path, monkeypatch
 
 @pytest.mark.parametrize("lang, name, prefix, inside, public", [
     ("c_sharp", "Pay", "void ", False, False), ("c_sharp", "Pay", "public void ", False, True),
-    ("c_sharp", "Pay", "void ", True, True), ("java", "run", "void ", False, False),
+    ("c_sharp", "Pay", "void ", True, True), ("c_sharp", "Help", "private void ", True, False),
+    ("java", "run", "void ", False, False),
     ("go", "unexported", "func ", False, False), ("go", "Exported", "func ", False, True),
     ("rust", "f", "pub(crate) fn ", False, False), ("rust", "f", "pub fn ", False, True),
     ("swift", "f", "func ", False, False), ("swift", "f", "open func ", False, True),
@@ -158,3 +159,8 @@ def test_a_page_lists_what_the_language_makes_public_and_ranks_by_recent_commits
     assert [s["label"] for s in w.page("Shop.cs")["symbols"]] == ["IShop", "IShop.Pay", "Shop", "Shop.Open"]
     assert [s["label"] for s in w.page("repo.py")["symbols"]] == ["create_repo"], "a parameter is no modifier"
     assert w.rank == {"repo.py": 1}, "the commits of the window, not of all time"
+    index = history.commit_index(180)
+    stale = SimpleNamespace(update=lambda: (_ for _ in ()).throw(AssertionError("read again")),
+                            commit_index=lambda days: (_ for _ in ()).throw(AssertionError("read again")))
+    assert wk.Wiki(layer.graph, str(root), stale, index=index).rank == {"repo.py": 1}, \
+        "the manager reads the history before it holds the graph, and hands it over"

@@ -86,7 +86,8 @@ CHUNKER_VERSION = 6
 # NOTE: a new language (Bash/SQL/Scala/Lua and Objective-C in 1.6.0, GDScript
 # later) does NOT bump this: chunks of the other languages are unchanged. The
 # SHA cache records `grammar_extensions()`, so the files of an extension that
-# gained (or lost) a grammar are re-chunked in place, and only those.
+# gained (or lost) a grammar are re-chunked in place, and only those. A change
+# to one language's chunks goes to LANGUAGE_REVISIONS, for the same reason.
 
 # Soft cap on chunk size. Anything bigger gets split with SentenceSplitter so
 # huge auto-generated methods don't produce a single 50k-token chunk. The
@@ -502,6 +503,22 @@ def grammar_extensions() -> list:
     return sorted(set(_EXT_TO_LANG) | SFC_EXTENSIONS)
 
 
+# When the chunks of one language change and the others' do not, the language
+# gets a revision here instead of a new CHUNKER_VERSION, which would re-chunk
+# every file of every source. The SHA cache records it beside the extension
+# (`.cpp@2`), so only that language's files are re-chunked in place.
+#   c, cpp 2 — a function is named by its declarators (`A.f`, `operator==`,
+#              a template by what it declares) instead of its return type or
+#              "<anonymous>".
+LANGUAGE_REVISIONS = {"c": 2, "cpp": 2}
+
+
+def chunk_revision(ext: str) -> str:
+    """"@<revision>" for an extension whose language has one, else ""."""
+    rev = LANGUAGE_REVISIONS.get(_EXT_TO_LANG.get(ext.lower(), ""))
+    return f"@{rev}" if rev else ""
+
+
 # Lazy parser cache: one Parser per language and thread, built on first use,
 # then reused. Per thread because a tree-sitter parser holds the state of the
 # parse it is in: the indexer, the graph and the hooks of the server (which
@@ -616,6 +633,72 @@ def _node_text(source: bytes, node) -> str:
     return source[node.start_byte:node.end_byte].decode("utf-8", errors="replace")
 
 
+# C and C++ give a function's name inside its declarators, not in a `name`
+# field: `int *A::f(int x)` is a pointer declarator around a function
+# declarator around `A::f`. The chunks, the graph (graph/extractor.py) and the
+# findings (findings.py) all name a function through these.
+_DECLARATOR_WRAPPERS = frozenset({"pointer_declarator", "reference_declarator", "parenthesized_declarator",
+                                  "attributed_declarator"})
+
+
+def declarator_parts(d) -> tuple:
+    """(the node a C or C++ declarator names, the function declarator
+    nearest to it), through pointers, references, parentheses and attributes:
+    `int (*f(int x))(double)` names f, and its own parameters are (int x).
+    A conversion operator (`operator bool() const`) is a name of its own."""
+    fn = None
+    while d is not None and d.type != "operator_cast":
+        if d.type == "function_declarator":
+            fn = d
+        inner = d.child_by_field_name("declarator")
+        if inner is None and d.type in _DECLARATOR_WRAPPERS:
+            # `& f`, `( f )`, `f [[gnu::unused]]`: the declarator, not an attribute
+            inner = next((c for c in reversed(d.named_children) if c.type != "attribute_declaration"), None)
+        if inner is None:
+            break
+        d = inner
+    return d, fn
+
+
+def _cast_name(n) -> str:
+    """`operator int*() const` -> "operator int*": the text before its
+    parameter list, so `operator int()` and `operator int*()` differ."""
+    a = n.child_by_field_name("declarator")
+    while a is not None and a.type != "abstract_function_declarator":
+        a = a.child_by_field_name("declarator") or (a.named_children[-1] if a.named_children else None)
+    text = n.text[:(a.start_byte if a is not None else n.end_byte) - n.start_byte].decode("utf-8", "replace")
+    return re.sub(r"\s*([*&])\s*", r"\1", re.sub(r"\s+", " ", text)).strip()
+
+
+def _scoped_name(n) -> str:
+    if n.type == "qualified_identifier":
+        scope, name = n.child_by_field_name("scope"), n.child_by_field_name("name")
+        if scope is not None and scope.type == "template_type":
+            scope = scope.child_by_field_name("name") or scope
+        head = scope.text.decode("utf-8", "replace") if scope is not None else ""  # `::f`: no scope
+        tail = _scoped_name(name) if name is not None else ""
+        return f"{head}.{tail}" if head and tail else tail or head
+    if n.type == "template_function" and n.child_by_field_name("name") is not None:
+        return _scoped_name(n.child_by_field_name("name"))
+    if n.type == "operator_cast":
+        return _cast_name(n)
+    text = n.text.decode("utf-8", "replace")
+    return re.sub(r"\s+", "", text) if n.type in ("operator_name", "destructor_name") else text
+
+
+def declared_name(d) -> str:
+    """The name a C or C++ declarator gives, with the class or namespace a
+    definition outside its class writes: `int *A::f(int)` -> "A.f",
+    `Box<T>::m` -> "Box.m", `A::~A` -> "A.~A", `operator ==` -> "operator==",
+    `operator int*() const` -> "operator int*"."""
+    node, _fn = declarator_parts(d)
+    return _scoped_name(node) if node is not None else ""
+
+
+# What a C++ template declaration holds besides the thing it declares.
+_TEMPLATE_PARTS = frozenset({"template_parameter_list", "requires_clause", "comment"})
+
+
 def _extract_name(node, name_node_types: list) -> Optional[str]:
     """Find the symbol name for a node.
 
@@ -625,7 +708,9 @@ def _extract_name(node, name_node_types: list) -> Optional[str]:
          CRITICAL for C# `method_declaration`, which has two `identifier`
          children (return type AND name); without this we'd pick the return
          type and label every method by its return type instead of its name.
-      2. Fall back to the first immediate child whose type is in
+      2. C and C++: a function by its declarators (`int *A::f(int)` is
+         "A.f", not "<anonymous>"), a template by what it declares.
+      3. Fall back to the first immediate child whose type is in
          `name_node_types` — for grammars without a `name` field or for
          odd cases where the field is absent (e.g. anonymous functions).
     """
@@ -635,6 +720,18 @@ def _extract_name(node, name_node_types: list) -> Optional[str]:
             return named.text.decode("utf-8", errors="replace")
         except Exception:
             pass
+
+    if node.type == "template_declaration":
+        inner = next((c for c in reversed(node.named_children) if c.type not in _TEMPLATE_PARTS), None)
+        if inner is None:
+            return None
+        if inner.child_by_field_name("declarator") is not None:  # a function, a variable
+            return declared_name(inner.child_by_field_name("declarator")) or None
+        return _extract_name(inner, name_node_types)
+    if node.type == "function_definition" and node.child_by_field_name("declarator") is not None:
+        got = declared_name(node.child_by_field_name("declarator"))
+        if got:
+            return got
 
     for child in node.children:
         if child.type in name_node_types:

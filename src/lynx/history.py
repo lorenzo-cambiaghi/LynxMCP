@@ -50,6 +50,13 @@ def _codes(language) -> list:
     return sorted({c.strip().lower() for c in str(language or "en").split(",") if c.strip()}) or ["en"]
 
 
+def fix_key(language) -> str:
+    """The languages a fix rule reads, as the history store records them:
+    English and those with words of their own (`"it"`, `"en,it"` and
+    `"it,de"` are one rule, "en,it")."""
+    return ",".join(sorted({"en"} | {c for c in _codes(language) if c in FIX_WORDS}))
+
+
 def fix_pattern(language: str = "en") -> "re.Pattern":
     """The fix rule for a history written in `language`: ISO 639-1 codes,
     several separated by commas; English always counts."""
@@ -156,6 +163,7 @@ class GitHistory:
         self.store_path = Path(store_path)
         self.commit_language = ",".join(_codes(commit_language))
         self._fix = fix_pattern(self.commit_language)
+        self._fix_key = fix_key(self.commit_language)
         self._lock = threading.Lock()
         self._top = None
         self._prefix = None
@@ -211,20 +219,25 @@ class GitHistory:
         keeps, when the language of the commits changed: no git, no re-read.
         A store from before the setting was read with the English words."""
         held = self._meta(db, "fix_lang") or "en"
-        if held == self.commit_language:
+        if held == self._fix_key:
             return
         # One writer at a time, the language read again inside: another
-        # process may have relabeled the store meanwhile.
-        db.execute("BEGIN IMMEDIATE")
+        # process may have relabeled the store meanwhile. Inside a
+        # transaction the caller opened, the work joins it.
+        began = not db.in_transaction
+        if began:
+            db.execute("BEGIN IMMEDIATE")
         try:
-            if (self._meta(db, "fix_lang") or "en") != self.commit_language:
+            if (self._meta(db, "fix_lang") or "en") != self._fix_key:
                 rows = db.execute("SELECT id, subject FROM commits").fetchall()
                 db.executemany("UPDATE commits SET fix = ? WHERE id = ?",
                                [(1 if self._fix.search(s or "") else 0, i) for i, s in rows])
-                db.execute("INSERT OR REPLACE INTO meta VALUES ('fix_lang', ?)", (self.commit_language,))
-            db.commit()
+                db.execute("INSERT OR REPLACE INTO meta VALUES ('fix_lang', ?)", (self._fix_key,))
+            if began:
+                db.commit()
         except BaseException:
-            db.rollback()
+            if began:
+                db.rollback()
             raise
 
     def _meta(self, db, key):
@@ -283,7 +296,7 @@ class GitHistory:
                 db.execute("INSERT OR REPLACE INTO meta VALUES ('head', ?)", (head,))
                 db.execute("INSERT OR REPLACE INTO meta VALUES ('schema', ?)", (str(_SCHEMA),))
                 db.execute("INSERT OR REPLACE INTO meta VALUES ('prefix', ?)", (self._prefix,))
-                db.execute("INSERT OR REPLACE INTO meta VALUES ('fix_lang', ?)", (self.commit_language,))
+                db.execute("INSERT OR REPLACE INTO meta VALUES ('fix_lang', ?)", (self._fix_key,))
                 db.commit()
                 return {"commits": db.execute("SELECT count(*) FROM commits").fetchone()[0], "read": read}
             finally:

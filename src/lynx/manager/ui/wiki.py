@@ -39,8 +39,17 @@ def _wiki(app, source: str):
                 decisions = backend.decisions()
             except Exception as e:  # no decisions is no reason for no wiki
                 print(f"[wiki] {source}: no decisions ({e})", file=sys.stderr)
+        index = None
+        if history is not None:
+            # Read before the graph is held: the watcher waits on it meanwhile.
+            try:
+                history.update()
+                index = history.commit_index(days=180)
+            except Exception as e:  # no history: no ranks
+                print(f"[wiki] {source}: no history ({e})", file=sys.stderr)
+                history = None
         with layer.reading(60.0) as G:
-            w = Wiki(G, backend.source_config["path"], history, decisions)
+            w = Wiki(G, backend.source_config["path"], history, decisions, index=index)
             key = (id(G), layer.version)
         w.key = key
         cache[source] = (key, w)

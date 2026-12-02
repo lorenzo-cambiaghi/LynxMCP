@@ -126,6 +126,15 @@ def test_the_file_hook_and_describe_symbol_name_the_docs(tmp_path):
      "# WebClient\n\n```\n[System.Obsolete(\"Use HttpClient\")]\npublic class WebClient\n```", True),
     ("https://d.example/os.html", "# os\n\n" + "".join(f"os.f{i}(x)\n\n" for i in range(8))
      + "os.f3 is deprecated.", False),
+    ("https://d.example/system.net.webclient", "# WebClient Class\n\nThe WebRequest, HttpWebRequest, ServicePoint, "
+     "and WebClient classes are obsolete. Use HttpClient instead.", True),
+    ("https://d.example/optparse.html", "# optparse\n\nDeprecated since version 3.2: The optparse module is "
+     "deprecated.\n\n" + "".join(f"optparse.f{i}(x)\n\n" for i in range(8)), True),
+    ("https://d.example/Grid.Bake.html", "# Grid.Bake\n\nThis method is obsolete. Some overloads were removed earlier.",
+     True),
+    ("https://d.example/Grid.Bake.html", "# Grid.Bake\n\nMarked obsolete in Unity 2018.3.", True),
+    ("https://d.example/Rigidbody.velocity.html", "# Rigidbody.velocity\n\nRigidbody2D.velocity.x is deprecated.",
+     False),
 ])
 def test_only_the_page_s_own_api_is_deprecated_by_its_words(tmp_path, url, body, deprecated):
     _page(tmp_path / "d", "p.md", url, body)

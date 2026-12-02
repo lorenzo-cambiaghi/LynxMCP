@@ -337,6 +337,28 @@ def test_a_file_outside_is_no_tail_match_and_the_ci_checkout_finds_top_files(tmp
         {next(iter(raw)): "src/pkg_a/utils.py"}, "the report's one source folder tells the two apart"
 
 
+def test_a_source_with_all_its_files_at_the_top_learns_the_checkout_from_the_folder_they_share(tmp_path):
+    got = cv.map_paths(["/ci/workspace/app.py", "/ci/workspace/util.py", "/usr/lib/x/other.py"], str(tmp_path),
+                       ["app.py", "util.py", "other.py"])
+    assert got == {"/ci/workspace/app.py": "app.py", "/ci/workspace/util.py": "util.py"}
+
+
+@needs_git
+def test_the_same_content_is_found_from_a_folder_of_a_fresh_clone_past_a_deleted_file(tmp_path):
+    origin = tmp_path / "origin"
+    _write(origin, {"sub/a.py": "a = 1\n", "sub/b.py": "b = 1\n", "sub/c.py": "c = 1\n", "top.py": "t\n"})
+    env = {**os.environ, "GIT_AUTHOR_DATE": "2001-09-09T01:46:40", "GIT_COMMITTER_DATE": "2001-09-09T01:46:40"}
+    for args in (["init", "-q", "-b", "main"], ["add", "-A"], ["commit", "-q", "-m", "start"]):
+        subprocess.run(["git", "-c", "commit.gpgsign=false", "-c", "user.name=A", "-c", "user.email=a@x", *args],
+                       cwd=origin, check=True, capture_output=True, env=env)
+    subprocess.run(["git", "clone", "-q", str(origin), str(tmp_path / "ci")], check=True, capture_output=True)
+    src = tmp_path / "ci" / "sub"
+    (src / "c.py").write_text("c = 2\n", encoding="utf-8")
+    # The report is older than the clone: no reflog entry from then, the commit was there.
+    got = cv.same_as_at(str(src), ["aaa_gone.py", "a.py", "b.py", "c.py"], time.time() - 3600)
+    assert got == {"a.py", "b.py"}, "a deleted file stops nothing after it; an edited one differs"
+
+
 def test_discovery_takes_the_newest_unity_run_of_each_mode(tmp_path):
     root = tmp_path / "proj"
     for k, mode in ((0, "EditMode"), (1, "EditMode"), (0, "PlayMode")):

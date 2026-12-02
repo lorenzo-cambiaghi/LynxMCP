@@ -35,8 +35,11 @@ _DEPRECATED = re.compile(r"\b(obsolete|deprecated)\b", re.I)
 # speak of another API; "the parameter p is deprecated", of a parameter.
 _STARTS_DEPRECATED = re.compile(r"^[\W_]*(?:note|warning|caution|important)?[\W_]*(?:deprecated|obsolete)\b", re.I)
 _ATTRIBUTE = re.compile(r"\[(?:System\.)?Obsolete\b|@[Dd]eprecated\b|\bObsoleteAttribute\b")
-_IS_DEPRECATED = re.compile(r"\b(?:is|are|was|were|has been|have been|now|became|becomes)\s+(?:now\s+)?"
-                            r"(?:deprecated|obsolete)\b", re.I)
+_IS_DEPRECATED = re.compile(r"\b(?:is|are|was|were|has been|have been|now|became|becomes|marked)\s+(?:now\s+)?"
+                            r"(?:as\s+)?(?:deprecated|obsolete)\b", re.I)
+# A note that deprecates a whole module or package, whatever it describes.
+_WHOLE = re.compile(r"\b(?:module|package|library|namespace)\s+(?:is|are|has been|was)\s+(?:now\s+)?"
+                    r"(?:deprecated|obsolete)\b", re.I)
 _OTHER_API = re.compile(r"\b(?:replaces?|replaced|instead of|unlike|rather than|in place of|supersedes?|successor)\b"
                         r"|\bparameters?\b|\barguments?\b|\boverloads?\b", re.I)
 _MANY_NAMES = 5        # a page of more APIs (a module's page) is not deprecated as a whole
@@ -90,6 +93,7 @@ def _deprecation(top: str, names: list, title: str) -> tuple:
     """(the page's API is deprecated, the note that says so, only some of
     its forms are) from the start of a page."""
     own = {w.lower() for n in names for w in n.split(".")} | {w.lower() for w in re.findall(r"\w+", title or "")}
+    leaves = {n.split(".")[-1].lower() for n in names}  # the page's own APIs, not their namespaces
     partly_note = ""
     for m in _DEPRECATED.finditer(top):
         line_start = top.rfind("\n", 0, m.start()) + 1
@@ -97,8 +101,9 @@ def _deprecation(top: str, names: list, title: str) -> tuple:
         line = top[line_start:line_end if line_end != -1 else None]
         note = " ".join(line.split())[:200]
         cut = max(line.rfind(". ", 0, m.start() - line_start), -1) + 1
-        sentence = line[cut:]
-        if re.search(r"\boverloads?\b|\bsignatures?\b|\bsome of\b", line, re.I):
+        stop = line.find(". ", m.end() - line_start)
+        sentence = line[cut:stop + 1 if stop != -1 else None]
+        if re.search(r"\boverloads?\b|\bsignatures?\b|\bsome of\b", sentence, re.I):
             # "These overloads are obsolete": some of its forms, not the API; a
             # use may be one of the forms that stay.
             partly_note = partly_note or note
@@ -111,11 +116,15 @@ def _deprecation(top: str, names: list, title: str) -> tuple:
         before = sentence[:said.start()]
         if _OTHER_API.search(before):
             continue
-        others = [w for w in re.findall(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+|\b[A-Z][a-z]+[A-Z]\w*", before)
-                  if w.split(".")[-1].lower() not in own]
-        if others:
+        others = [m2 for m2 in re.finditer(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+|\b[A-Z][a-z]+[A-Z]\w*", before)
+                  if m2.group().split(".")[-1].lower() not in own]
+        rest = before
+        for o in reversed(others):  # the page's own name, apart from the others'
+            rest = rest[:o.start()] + " " + rest[o.end():]
+        named = {w.lower() for w in re.findall(r"\w+", rest)} & leaves
+        if others and not named:
             continue  # "Object.FindObjectOfType is deprecated" on another API's page
-        return True, note, False
+        return True, note, False  # "WebRequest, ... and WebClient are obsolete" on WebClient's page
     return False, partly_note, bool(partly_note)
 
 
@@ -137,7 +146,7 @@ def read_pages(dump_dir: Path) -> list:
         title = next((ln.lstrip("# ").strip() for ln in body.splitlines() if ln.strip().startswith("#")), "")
         names = sorted(_names_on_page(url, body))
         dep, note, partly = _deprecation(body[:_HEAD_CHARS], names, title)
-        if dep and len(names) > _MANY_NAMES:
+        if dep and len(names) > _MANY_NAMES and not _WHOLE.search(note):
             dep, partly = False, True  # one function of a module's page, not the page
         out.append({"url": url, "file": str(p), "title": title or p.stem, "names": names,
                     "deprecated": dep, "partly": partly, "note": note})

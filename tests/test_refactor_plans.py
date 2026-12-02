@@ -176,8 +176,9 @@ _IO = {
            "  // END\n  return h + a + b + g\n}\n", ["g"], ["a", "b", "g", "h"]),
     "kotlin": ("fun f(seed: Int): Int {\n  var count = seed\n  // BEGIN\n  val h = count + 7\n  count++\n  // END\n"
                "  return h + count\n}\n", ["count"], ["count", "h"]),
-    "python": ("def f(ctx, seed):\n    # BEGIN\n    with ctx as fh:\n        data = fh.read() + seed\n    a, b = 1, 2\n"
-               "    # END\n    return data + a + b\n", ["ctx", "seed"], ["a", "b", "data"]),
+    "python": ("def f(ctx, seed, xs):\n    # BEGIN\n    with ctx as fh:\n        data = fh.read() + seed\n    a, b = 1, 2\n"
+               "    if (n := len(xs)) > 0:\n        pass\n    # END\n    return data + a + b + n\n",
+               ["ctx", "seed", "xs"], ["a", "b", "data", "n"]),
 }
 
 

@@ -130,6 +130,27 @@ def test_a_cache_without_the_list_was_cut_without_gdscript(tmp_path, monkeypatch
     assert _changed(without_gd._load_file_hashes()) == set()
 
 
+def test_a_new_revision_of_a_language_s_chunks_rechunks_only_its_files(tmp_path, monkeypatch):
+    # The C and C++ chunks got their functions' names (chunking.LANGUAGE_REVISIONS):
+    # a cache written before records `.cpp`, this install `.cpp@2`.
+    import lynx.rag_manager as rm
+    monkeypatch.setattr(rm, "grammar_extensions", lambda: [".cpp", ".h", ".py"])
+    rag = CodebaseRAG.__new__(CodebaseRAG)
+    rag.embedding_model_name = "BAAI/bge-small-en-v1.5"
+    rag.collection_name = "demo"
+    rag.supported_extensions = frozenset({".cpp", ".h", ".py"})
+    rag.file_hashes_file = Path(tmp_path) / "file_hashes.json"
+    files = {"/src/a.py": {"sha256": "abc"}, "/src/m.cpp": {"sha256": "c1"}, "/src/m.h": {"sha256": "h1"}}
+    for stored in ([".cpp", ".h", ".py"], [".cpp@1", ".h@1", ".py"], None):
+        payload = {"schema_version": FILE_HASHES_SCHEMA_VERSION, "config_snapshot": rag._file_hashes_snapshot(),
+                   "files": files, **({"grammars": stored} if stored else {})}
+        rag.file_hashes_file.write_text(json.dumps(payload), encoding="utf-8")
+        assert _changed(rag._load_file_hashes()) == {"/src/m.cpp", "/src/m.h"}, stored
+    rag._file_hashes = {p: dict(e) for p, e in files.items()}
+    rag._save_file_hashes()
+    assert _changed(rag._load_file_hashes()) == set(), "saved with the revision, read back as is"
+
+
 def test_a_saved_cache_reads_back_unchanged(tmp_path, monkeypatch):
     rag = _rag_with_grammars(tmp_path, monkeypatch,
                              stored={".py"}, live={".py", ".gd"})

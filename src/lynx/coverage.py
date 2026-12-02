@@ -29,7 +29,7 @@ import os
 import re
 import time
 import xml.etree.ElementTree as ET
-from collections import Counter
+from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Iterable, Optional
 
@@ -209,7 +209,8 @@ def map_paths(report_paths: Iterable[str], root: str, source_files: Iterable[str
     folders has two parts at least: `.nuget/.../SomeLib/Utils.cs` is not the
     source's `src/app/Utils.cs`. A file at the source's top matches by name
     only in the folder the other matches put the source in (the CI's
-    checkout)."""
+    checkout); in a source with all its files at the top, the one folder
+    two files of the report or more share."""
     root = os.path.normcase(os.path.normpath(os.path.abspath(root)))
     by_tail: dict = {}
     for rel in source_files:
@@ -241,19 +242,32 @@ def map_paths(report_paths: Iterable[str], root: str, source_files: Iterable[str
         else:
             if len(parts) > 1:
                 at_top.append((rp, parts))
+    tops: dict = defaultdict(list)  # folder -> (report path, the source's file at the top)
     for rp, parts in at_top:
         hits = [h for h in by_tail.get(parts[-1]) or () if "/" not in h.replace("\\", "/")]
-        if len(hits) == 1 and roots.get(tuple(parts[:-1])):
-            out[rp] = hits[0]
+        if len(hits) == 1:
+            tops[tuple(parts[:-1])].append((rp, hits[0]))
+    if not roots:
+        shared = [folder for folder, got in tops.items() if len(got) >= 2]
+        if len(shared) == 1:
+            roots[shared[0]] = 1
+    for folder, got in tops.items():
+        if roots.get(folder):
+            out.update(got)
     return out
 
 
 def same_as_at(root: str, rels: Iterable[str], when: float) -> set:
     """The files whose content is the one the repository's HEAD held at
-    `when` (from the reflog): a checkout after a test run touches a file
-    without changing it. Out of git, or with no reflog, none."""
+    `when`: a checkout after a test run touches a file without changing it.
+    HEAD then is read from the reflog; when the reflog starts later (a
+    fresh clone in CI, an expired reflog), it is the latest commit of HEAD's
+    line made by then. A deleted file is never the same. Out of git, none."""
     import subprocess
-    rels = sorted(rels)
+    root = os.path.abspath(root)
+    rels = sorted(r for r in rels if os.path.isfile(os.path.join(root, r)))
+    if not rels:
+        return set()
     try:
         log = subprocess.run(["git", "-C", root, "reflog", "--date=unix", "--format=%H %gd"], capture_output=True,
                              text=True, timeout=30)
@@ -265,14 +279,22 @@ def same_as_at(root: str, rels: Iterable[str], when: float) -> set:
                 head = sha
                 break
         if head is None:
+            got = subprocess.run(["git", "-C", root, "rev-list", "-1", "--first-parent", f"--before=@{int(when)}",
+                                  "HEAD"], capture_output=True, text=True, timeout=30)
+            head = got.stdout.strip() if got.returncode == 0 else None
+        if not head:
             return set()
+        # From a folder of the repository, ls-tree names the files under it
+        # from there, as `rels` does; hash-object reads paths from the top,
+        # so it gets them whole.
         tree = subprocess.run(["git", "-C", root, "-c", "core.quotepath=off", "ls-tree", "-r", head],
                               capture_output=True, text=True, timeout=60)
         then = {}
         for line in tree.stdout.splitlines():
             meta, _, path = line.partition("\t")
             then[path] = meta.split()[-1]
-        now = subprocess.run(["git", "-C", root, "hash-object", "--stdin-paths"], input="\n".join(rels),
+        now = subprocess.run(["git", "-C", root, "hash-object", "--stdin-paths"],
+                             input="\n".join(os.path.join(root, r) for r in rels),
                              capture_output=True, text=True, timeout=60).stdout.split()
     except (OSError, subprocess.SubprocessError):
         return set()

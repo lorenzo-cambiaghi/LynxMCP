@@ -59,7 +59,7 @@ from pathlib import Path
 import json
 from datetime import datetime
 
-from .chunking import chunk_file, grammar_extensions, CHUNKER_VERSION
+from .chunking import chunk_file, chunk_revision, grammar_extensions, CHUNKER_VERSION
 from .file_kinds import is_secondary
 from . import fs_scan
 
@@ -815,10 +815,11 @@ class CodebaseRAG:
         regrammared = self._grammar_changes(raw.get("grammars"))
         if regrammared:
             # A file of such an extension was cut by a grammar this install
-            # no longer has, or by the text splitter where a grammar now
-            # exists. Its content did not change, so only this marks it.
+            # no longer has, by the text splitter where a grammar now exists,
+            # or by an older revision of its language's chunks. Its content
+            # did not change, so only this marks it.
             log(
-                f"[rag] {', '.join(sorted(regrammared))}: the grammar changed; "
+                f"[rag] {', '.join(sorted(regrammared))}: the grammar or its chunks changed; "
                 f"those files are re-chunked in place."
             )
             files = {path: ({**entry, "sha256": None}
@@ -827,17 +828,19 @@ class CodebaseRAG:
         return files
 
     def _grammar_extensions(self) -> list:
-        """The source's extensions that this install parses with a grammar."""
-        return [e for e in grammar_extensions() if e in self.supported_extensions]
+        """The source's extensions that this install parses with a grammar,
+        each with its language's chunk revision when it has one (`.cpp@2`)."""
+        return [e + chunk_revision(e) for e in grammar_extensions() if e in self.supported_extensions]
 
     def _grammar_changes(self, stored) -> set:
-        """Extensions whose grammar appeared or went away since the cache was
-        written. A cache without the list predates it (1.10.0 and earlier),
-        when every grammar but GDScript was already there."""
+        """Extensions whose grammar appeared or went away, or whose language's
+        chunks changed, since the cache was written. A cache without the list
+        predates it (1.10.0 and earlier), when every grammar but GDScript was
+        already there."""
         live = set(self._grammar_extensions())
         if stored is None:
-            stored = live - {".gd"}
-        return live ^ set(stored)
+            stored = {e.split("@")[0] for e in live} - {".gd"}
+        return {e.split("@")[0] for e in live ^ set(stored)}
 
     def _save_file_hashes(self):
         """Persist the current in-memory hash cache + the matching snapshot."""

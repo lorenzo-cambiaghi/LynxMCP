@@ -41,7 +41,7 @@ _SELF = (b"self", b"this")
 _CTOR_NAMES = {"__init__", "constructor", "init", "_init", "__new__"}
 _WRITE_PARENTS = ("assignment", "augmented_assignment", "declarator", "for_statement", "for_in_statement",
                   "foreach_statement", "enhanced_for_statement", "parameter", "with_item", "pattern",
-                  "let_declaration", "short_var_declaration", "var_spec")
+                  "let_declaration", "short_var_declaration", "var_spec", "named_expression")
 # A name set and read in place: `count++`, `--k` (JS, C#, Kotlin, Go).
 _STEP_PARENTS = ("update_expression", "postfix_unary_expression", "prefix_unary_expression", "unary_expression",
                  "inc_statement", "dec_statement")

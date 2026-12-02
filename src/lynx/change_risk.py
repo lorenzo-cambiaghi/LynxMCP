@@ -77,7 +77,8 @@ def read_diff(source_path: str, base: str | None = None) -> dict:
         what, against = f"changes since the branch left {base!r}", point
     else:
         what, against = "uncommitted changes against HEAD", "HEAD"
-    out = _git(src, "diff", "-U0", "--no-color", "--no-ext-diff", "--relative", "-M", against)
+    from .history import DIFF_PREFIXES
+    out = _git(src, "diff", "-U0", "--no-color", "--no-ext-diff", "--relative", "-M", *DIFF_PREFIXES, against)
     files: dict = {}
     seen: list = []
     cur = None

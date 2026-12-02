@@ -123,5 +123,20 @@ def test_c_and_cpp_functions_are_named_through_their_declarators(tmp_path, name,
     path.write_text(src, encoding="utf-8")
     got = extract_file(str(path), src)
     labels = sorted(n["label"] for n in got["nodes"] if n.get("kind") == "function" or n.get("type") == "function")
-    assert labels == (["f", "h"] if name == "mod.c" else ["B.in", "m", "r"])
+    assert labels == (["f", "h"] if name == "mod.c" else ["A.m", "B.in", "r"])
     assert len([e for e in got["edges"] if e["relation"] == "calls"]) == 1, "the call finds its function by name"
+
+
+def test_cpp_definitions_keep_their_class_and_distinct_names_stay_distinct(tmp_path):
+    from lynx.graph.extractor import extract_file
+    src = ("A::A() {}\nA::~A() {}\nbool A::operator==(const A& o) const { return true; }\n"
+           "int A::operator + (int a) { return a; }\ntemplate <typename T> void Box<T>::put(T x) {}\n"
+           "void B::put(int x) {}\nint (*pick(int x))(double) { return 0; }\nvoid ns::C::run() {}\n"
+           "struct S { operator bool() const { return true; } operator int*() const { return 0; } };\n"
+           "int tag [[gnu::unused]] (int x) { return x; }\n")
+    path = tmp_path / "a.cpp"
+    path.write_text(src, encoding="utf-8")
+    fns = [n for n in extract_file(str(path), src)["nodes"] if n.get("kind") == "function"]
+    assert sorted(n["label"] for n in fns) == ["A.A", "A.operator+", "A.operator==", "A.~A", "B.put", "Box.put",
+                                               "S.operator bool", "S.operator int*", "ns.C.run", "pick", "tag"]
+    assert len({n["id"] for n in fns}) == len(fns), "no function's node replaces another's"

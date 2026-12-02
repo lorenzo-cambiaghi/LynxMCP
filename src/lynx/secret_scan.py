@@ -204,20 +204,49 @@ def _in_string(line: str, at: int) -> bool:
     return quote is not None
 
 
-_LITERAL = re.compile(r"""(["'`])((?:\\.|(?!\1).)*)\1""")
+# What starts a comment in the middle of a line, per group (`*` there is a
+# product, not a comment).
+_TRAILING_COMMENT = {"py": ("#",), "rb": ("#",), "php": ("//", "#", "/*")}
+# A literal a hint keeps: one word the pattern names, such as "sha1" or "sh".
+_KEPT_LITERAL = re.compile(r"[\w.\-]{1,10}")
 
 
-def _hint(line: str, keep: tuple) -> str:
-    """The line a risky-pattern hint shows, safe to print: every string
-    literal outside the pattern's own match shown as "...", and what a
-    secret rule matches masked, so a credential written on the same line
-    never leaves the scan."""
+def _hint(line: str, keep: tuple, group: str = "") -> str:
+    """The line a risky-pattern hint shows, safe to print. Read once from
+    the left: a string literal is shown as "..." unless it is one short word
+    of the pattern's own match (the "sha1" of a weak hash); a string left
+    open at the end of the line (a triple-quoted text goes on) hides the
+    rest; a comment is cut; and what a secret rule matches is masked. A
+    credential written on the same line never leaves the scan."""
     s, e = keep
-    out = _LITERAL.sub(lambda m: m.group(0) if m.start() < e and m.end() > s else m.group(1) + "..." + m.group(1),
-                       line)
+    marks = _TRAILING_COMMENT.get(group, ("//", "/*"))
+    out, i, n = [], 0, len(line)
+    while i < n:
+        mark = next((mk for mk in marks if line.startswith(mk, i)), None)
+        if mark:
+            out.append(mark + " ...")
+            break
+        c = line[i]
+        if c not in "\"'`":
+            out.append(c)
+            i += 1
+            continue
+        q = line[i:i + 3] if line[i:i + 3] in ('"""', "'''") else c
+        j = i + len(q)
+        while j < n and not line.startswith(q, j):
+            j += 2 if line[j] == "\\" else 1
+        if j >= n:  # open to the end of the line
+            out.append(q + "...")
+            break
+        end = j + len(q)
+        body = line[i + len(q):j]
+        kept = i < e and end > s and _KEPT_LITERAL.fullmatch(body)
+        out.append(line[i:end] if kept else q + "..." + q)
+        i = end
+    text = "".join(out)
     for rx in _COMPILED.values():
-        out = rx.sub(lambda m: m.group(0).replace(m.group("v"), mask(m.group("v"))), out)
-    return out.strip()[:120]
+        text = rx.sub(lambda m: m.group(0).replace(m.group("v"), mask(m.group("v"))), text)
+    return text.strip()[:120]
 
 
 def risky_text(text: str, path: str) -> list:
@@ -238,7 +267,7 @@ def risky_text(text: str, path: str) -> list:
             m = rx.search(line)
             if m is None or ALLOW.search(line) or _in_string(line, m.start()):
                 continue
-            out.append({"rule": rule, "name": name, "path": path, "line": i, "code": _hint(line, m.span())})
+            out.append({"rule": rule, "name": name, "path": path, "line": i, "code": _hint(line, m.span(), group)})
     return out
 
 

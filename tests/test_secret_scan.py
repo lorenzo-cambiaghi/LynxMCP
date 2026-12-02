@@ -136,6 +136,18 @@ def test_a_risky_hint_never_prints_a_literal_or_a_secret_of_its_line():
     assert GH not in json.dumps(ss.risky_text(secret, "app.py")), "a secret outside a literal is masked"
 
 
+@pytest.mark.parametrize("line, path, shown", [
+    (f"requests.get(url, verify=False)  # prod pass: {PASSWORD}", "app.py", "requests.get(url, verify=False)  # ..."),
+    (f'requests.get(url, verify=False, data="""{PASSWORD}', "app.py", 'requests.get(url, verify=False, data="""...'),
+    (f"cur.execute(f\"SELECT * FROM u WHERE tok='{PASSWORD}' AND id={{uid}}\")", "app.py", 'cur.execute(f"...")'),
+    (f"db.query(`SELECT * FROM u WHERE k='{PASSWORD}' AND id=${{id}}`)", "a.js", "db.query(`...`)"),
+    (f"el.innerHTML = html; // admin {PASSWORD}", "a.js", "el.innerHTML = html; // ..."),
+])
+def test_a_hint_hides_comments_open_strings_and_the_pattern_s_own_long_literal(line, path, shown):
+    got = ss.risky_text(line + "\n", path)
+    assert [r["code"] for r in got] == [shown]
+
+
 def test_an_apostrophe_in_a_double_quoted_string_opens_nothing():
     assert [r["rule"] for r in ss.risky_text('msg = "don\'t"; data = pickle.loads(blob)\n', "a.py")] == \
         ["unsafe_deserialization"]

@@ -43,7 +43,8 @@ def is_public(lang: str, name: str, prefix: str, in_interface: bool = False) -> 
     if lang == "go":
         return name[:1].isupper()
     if lang in _PUBLIC_WORD:
-        return in_interface or bool(_PUBLIC_WORD[lang].search(prefix))
+        # An interface's members are public unless one says otherwise (C# 8).
+        return (in_interface and not _PRIVATE.search(prefix)) or bool(_PUBLIC_WORD[lang].search(prefix))
     if lang == "c":
         return not re.search(r"\bstatic\b", prefix)
     return not _PRIVATE.search(prefix)
@@ -115,7 +116,10 @@ class Wiki:
     """The pages of one source. `history` (lynx/history.py GitHistory) and
     `decisions` (lynx/decisions.py) are optional."""
 
-    def __init__(self, G, root: str, history=None, decisions: Optional[list] = None):
+    def __init__(self, G, root: str, history=None, decisions: Optional[list] = None, index: Optional[dict] = None):
+        """`index`: the history's commit_index(days=180), read beforehand by
+        a caller that holds the graph meanwhile (LynxManager): the first
+        read of a long history takes tens of seconds."""
         from .graph.structure import Files
         from .file_kinds import is_test_path
         self.G = G
@@ -149,8 +153,10 @@ class Wiki:
         self.rank: dict = {}
         if history is not None:
             try:
-                history.update()
-                idx = history.commit_index(days=180)
+                idx = index
+                if idx is None:
+                    history.update()
+                    idx = history.commit_index(days=180)
                 commits, since = idx["commits"], idx["since"]
                 counts = {p: n for p, ids in idx["files"].items() if p in self.lines
                           and (n := sum(1 for c in ids if commits[c][0] >= since))}

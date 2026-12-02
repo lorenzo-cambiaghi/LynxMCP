@@ -107,6 +107,90 @@ def test_the_github_action_and_the_gitlab_template_call_flags_the_command_has():
     assert "--codequality" in gitlab
 
 
+def _bash():
+    """A bash to check scripts with: on Windows Git's, not WSL's launcher."""
+    if os.name != "nt":
+        return shutil.which("bash")
+    git = shutil.which("git")
+    for up in Path(git).parents if git else ():
+        if (up / "bin" / "bash.exe").exists():
+            return str(up / "bin" / "bash.exe")
+    return None
+
+
+@pytest.mark.skipif(_bash() is None, reason="needs bash")
+def test_the_action_s_scripts_parse_take_inputs_through_env_and_write_outside_the_checkout():
+    spec = yaml.safe_load((REPO / "action.yml").read_text(encoding="utf-8"))
+    scripts = [s["run"] for s in spec["runs"]["steps"] if "run" in s]
+    assert len(scripts) == 4
+    for script in scripts:
+        assert "${{" not in script, "an input or an output reaches the shell as a variable, never as text"
+        r = subprocess.run([_bash(), "-n"], input=script, capture_output=True, text=True)
+        assert r.returncode == 0, r.stderr
+    run = next(s for s in scripts if "args=(ci " in s)
+    assert re.findall(r'"\$out/[\w.-]+"', run) and not re.search(r"> lynx|--sarif lynx", run)
+
+
+def _run_action_checks(work: Path, tmp: Path, env: dict) -> list:
+    """The action's "Run the checks" script in `work`, with a `lynx` that only
+    records its arguments: the arguments it got."""
+    spec = yaml.safe_load((REPO / "action.yml").read_text(encoding="utf-8"))
+    script = next(s["run"] for s in spec["runs"]["steps"] if s.get("id") == "lynx")
+    stub = tmp / "bin"
+    stub.mkdir(exist_ok=True)
+    (stub / "lynx").write_text('#!/bin/bash\nprintf "%s\\n" "$@" > "$RUNNER_TEMP/lynx-args"\necho "{}"\n',
+                               encoding="utf-8", newline="\n")
+    runner = tmp / "runner"
+    runner.mkdir(exist_ok=True)
+    full = {**os.environ, "GITHUB_EVENT_NAME": "", "LYNX_PR_BASE": "", "LYNX_BEFORE": "", "LYNX_FAIL_ON": "",
+            "LYNX_COVERAGE": "", "LYNX_MIN_COVERAGE": "", "RUNNER_TEMP": str(runner),
+            "GITHUB_OUTPUT": str(tmp / "out.txt"), "GITHUB_STEP_SUMMARY": str(tmp / "summary.md"),
+            "PATH": str(stub) + os.pathsep + os.environ.get("PATH", ""), **env}
+    r = subprocess.run([_bash(), "--noprofile", "--norc", "-eo", "pipefail"], input=script, cwd=work, env=full,
+                       capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    return (runner / "lynx-args").read_text(encoding="utf-8").split()
+
+
+@needs_git
+@pytest.mark.skipif(_bash() is None, reason="needs bash")
+def test_the_action_finds_its_base_by_hash_in_a_shallow_checkout(tmp_path):
+    def git(where, *args):
+        return subprocess.run(["git", "-C", str(where), "-c", "user.name=t", "-c", "user.email=t@t", *args],
+                              check=True, capture_output=True, text=True).stdout.strip()
+
+    origin = tmp_path / "origin"
+    origin.mkdir()
+    git(origin, "init", "-q", "-b", "main")
+    git(origin, "config", "uploadpack.allowAnySHA1InWant", "true")
+    (origin / "a.py").write_text("x = 1\n", encoding="utf-8")
+    git(origin, "add", ".")
+    git(origin, "commit", "-q", "-m", "one")
+    first = git(origin, "rev-parse", "HEAD")
+    git(origin, "checkout", "-q", "-b", "feature")
+    (origin / "b.py").write_text("y = 2\n", encoding="utf-8")
+    git(origin, "add", ".")
+    git(origin, "commit", "-q", "-m", "two")
+    git(origin, "checkout", "-q", "main")
+    (origin / "c.py").write_text("z = 3\n", encoding="utf-8")
+    git(origin, "add", ".")
+    git(origin, "commit", "-q", "-m", "three")
+    base = git(origin, "rev-parse", "HEAD")
+    work = tmp_path / "work"
+    subprocess.run(["git", "clone", "-q", "--depth", "1", "--branch", "feature", origin.as_uri(), str(work)],
+                   check=True, capture_output=True)
+    assert (work / ".git" / "shallow").exists()
+
+    args = _run_action_checks(work, tmp_path, {"GITHUB_EVENT_NAME": "pull_request", "LYNX_PR_BASE": base})
+    assert args[args.index("--base") + 1] == base, "the base commit the event names"
+    assert not (work / ".git" / "shallow").exists(), "the history in full"
+    git(work, "cat-file", "-e", base + "^{commit}")  # on a branch the checkout had not fetched
+    args = _run_action_checks(work, tmp_path, {"GITHUB_EVENT_NAME": "push", "LYNX_BEFORE": "0" * 40})
+    assert "--base" not in args, "a new branch has nothing before it"
+    args = _run_action_checks(work, tmp_path, {"GITHUB_EVENT_NAME": "push", "LYNX_BEFORE": first})
+    assert args[args.index("--base") + 1] == first
+
+
 def _params(name, n):
     return f"    def {name}(self, " + ", ".join(f"p{i}" for i in range(n)) + "):\n        return 1\n"
 
@@ -158,4 +242,5 @@ def test_without_a_common_commit_the_findings_stay_unjudged_and_the_comment_is_f
     marker = text.splitlines()[0]
     assert marker.startswith("<!--") and "shallow" in text
     action = (REPO / "action.yml").read_text(encoding="utf-8")
-    assert f'startswith("{marker}")' in action, "the action edits the comment the summary marks, no other"
+    assert f'select((.body // "") | startswith("{marker}"))' in action, \
+        "the action edits the comment the summary marks, no other, and a comment with no body stops nothing"

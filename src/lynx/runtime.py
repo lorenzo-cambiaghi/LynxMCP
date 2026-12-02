@@ -313,6 +313,12 @@ def frame_name(name: str) -> str:
     module before `!`, no generic arguments or arity (`Pool<Item>.Rent()`
     and ``Pool`1.Rent`` -> Pool.Rent), `::` and `/` as dots."""
     raw = (name or "").split("(", 1)[0].split("!", 1)[-1].replace("::", ".").replace("/", ".")
+    # .NET's generated types carry the method they come from: an async
+    # method's state machine `Loader+<LoadAsync>d__4.MoveNext` and a
+    # lambda's `Loader+<>c.<Run>b__3_0` are Loader.LoadAsync and Loader.Run.
+    raw = re.sub(r"\+<(\w+)>d__\w+\.MoveNext$", r".\1", raw)
+    raw = re.sub(r"\+<>c(?:__DisplayClass\w*)?\.<(\w+)>b__\w+$", r".\1", raw)
+    raw = raw.replace("+", ".")  # a nested type
     prev = None
     while prev != raw:
         prev, raw = raw, re.sub(r"<[^<>]*>", "", raw)

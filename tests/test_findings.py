@@ -57,7 +57,7 @@ _SAMPLES = {
              "  @try { g(); } @catch (NSException *e) { }\n}\n@end\n", "f", 6),
     "c": ("void f(int a, int b) {\n  if (a) {\n    if (b) { g(); }\n  }\n}\n", "f", None),
     "cpp": ("int *A::f(int a, int b) {\n  if (a) {\n    if (b) { g(); }\n  }\n  try { g(); } catch (...) { }\n"
-            "  return 0;\n}\n", "f", 5),
+            "  return 0;\n}\n", "A.f", 5),
     "ruby": ("class A\n  def f(a, b)\n    if a\n      if b\n        g\n      end\n    end\n    begin\n      g\n"
              "    rescue StandardError\n    end\n  end\nend\n", "f", 10),
     "swift": ("class A {\n  func f(a: Int, b: Int) {\n    if a > 0 {\n      if b > 0 { try? g() }\n    } else if b > 0 {\n"
@@ -74,6 +74,15 @@ def test_every_grammar_gives_names_parameters_nesting_and_empty_catches(lang):
     f = _fn(fd.file_facts(src.encode(), lang), name)
     assert (f["params"], f["nest"]) == (2, 2), "an else if, Rust's x? and Swift's try are no level"
     assert f["swallowed"] == ([catch_line] if catch_line else [])
+
+
+def test_cpp_functions_are_named_and_counted_through_references_and_function_pointers():
+    facts = fd.file_facts(b"int&& rref(int x) { return 0; }\nint (*fp(int x, int y))(double) { return 0; }\n"
+                          b"A::~A() {}\nbool A::operator==(const A& o) const { return true; }\n"
+                          b"struct S { operator int*() const { return 0; } };\n"
+                          b"int tag [[gnu::unused]] (int x, int y) { return x; }\n", "cpp")
+    got = sorted((f["name"], f["params"]) for f in facts["functions"])
+    assert got == [("A.operator==", 1), ("A.~A", 0), ("fp", 2), ("operator int*", 0), ("rref", 1), ("tag", 2)]
 
 
 def test_the_code_inside_a_template_string_is_read():
