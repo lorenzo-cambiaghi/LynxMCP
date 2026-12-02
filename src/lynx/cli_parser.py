@@ -490,8 +490,9 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     sp_ci.add_argument("path", nargs="?", default=None, help="The repository (default: the current folder).")
     sp_ci.add_argument("--base", metavar="REF", default=None,
-                       help="The branch the change goes into (default: from GITHUB_BASE_REF or "
-                            "CI_MERGE_REQUEST_TARGET_BRANCH_NAME, as origin/<branch>; '' for none).")
+                       help="What the change starts from (default: from the CI's variables, the base "
+                            "commit of a pull or merge request or, when the clone lacks it, the branch "
+                            "it goes into as origin/<branch>; on a push the commit before it; '' for none).")
     sp_ci.add_argument("--storage", metavar="DIR", help="Keep the graph and history here (a cache between runs).")
     sp_ci.add_argument("--days", type=int, default=180, help="Window of commits (default 180).")
     sp_ci.add_argument("--coverage", metavar="REPORT", help="A coverage report the tests wrote, to check the "

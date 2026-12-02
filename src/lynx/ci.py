@@ -29,6 +29,7 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import tempfile
 from collections import Counter
 from pathlib import Path
@@ -39,14 +40,50 @@ _FILE_WIDE = ("large_file",)
 _NEVER_NEW = ("file_cycle",)
 
 
-def auto_base() -> Optional[str]:
-    """The branch a pull or merge request goes into, from the CI's own
-    variables (GitHub Actions, GitLab CI), as a remote ref."""
-    for var in ("GITHUB_BASE_REF", "CI_MERGE_REQUEST_TARGET_BRANCH_NAME"):
-        ref = os.environ.get(var)
-        if ref:
-            return f"origin/{ref}"
-    return None
+def _has_commit(root: str, sha: Optional[str]) -> bool:
+    """Whether `sha` names a commit this clone has; all zeros (the "before" of
+    a new branch) names none."""
+    if not sha or not sha.strip("0"):
+        return False
+    got = subprocess.run(["git", "-C", root, "cat-file", "-e", f"{sha}^{{commit}}"], capture_output=True)
+    return got.returncode == 0
+
+
+def _github_event() -> dict:
+    """The payload of the event that started a GitHub Actions job, {} outside one."""
+    path = os.environ.get("GITHUB_EVENT_PATH")
+    try:
+        with open(path, encoding="utf-8") as fh:
+            data = json.load(fh)
+    except (TypeError, OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def auto_base(root: str = ".") -> Optional[str]:
+    """What a change starts from, read from the CI's own variables (GitHub
+    Actions, GitLab CI). A pull or merge request: the base commit the CI
+    names, by its hash, when the clone has it, else the branch it goes into
+    as a remote ref. A push: the commit the branch was at, none for a new
+    branch. Nothing is fetched."""
+    if os.environ.get("GITHUB_ACTIONS") or os.environ.get("GITHUB_EVENT_NAME"):
+        event = _github_event()
+        if os.environ.get("GITHUB_EVENT_NAME") == "push":
+            before = event.get("before")
+            return before if _has_commit(root, before) else None
+        sha = ((event.get("pull_request") or {}).get("base") or {}).get("sha")
+        if _has_commit(root, sha):
+            return sha
+        ref = os.environ.get("GITHUB_BASE_REF")
+        return f"origin/{ref}" if ref else None
+    if os.environ.get("CI_PIPELINE_SOURCE") == "push":
+        before = os.environ.get("CI_COMMIT_BEFORE_SHA")
+        return before if _has_commit(root, before) else None
+    sha = os.environ.get("CI_MERGE_REQUEST_DIFF_BASE_SHA")
+    if _has_commit(root, sha):
+        return sha
+    ref = os.environ.get("CI_MERGE_REQUEST_TARGET_BRANCH_NAME")
+    return f"origin/{ref}" if ref else None
 
 
 def _span(f: dict, G) -> tuple:
@@ -86,7 +123,6 @@ def base_keys(root: str, point: str, files: dict, view: dict) -> Counter:
     commit the change left), from its content there, parsed with the same
     rules: a count, since two methods of one file can share a key. A file
     new in the change had none."""
-    import subprocess
     from .chunking import sfc_mask
     from .findings import detect, file_facts
     keys: Counter = Counter()
@@ -180,7 +216,6 @@ def _run(root: str, where: Path, *, base: Optional[str] = None, days: int = 180,
     live: dict = {}
     point = ""
     if base:
-        import subprocess
         point = subprocess.run(["git", "-C", root, "merge-base", base, "HEAD"], capture_output=True,
                                text=True).stdout.strip()
         if not point:

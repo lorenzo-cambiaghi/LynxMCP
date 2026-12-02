@@ -1429,9 +1429,13 @@ masked, before the commit.
 
 `lynx ci [PATH]` is made for a CI job: it needs no index, no model and no
 configuration. It builds the code graph and reads the git history into a
-temporary folder (or `--storage DIR`, which a job can cache), finds the base
-branch in `GITHUB_BASE_REF` or `CI_MERGE_REQUEST_TARGET_BRANCH_NAME` (or
-`--base REF`), and reports:
+temporary folder (or `--storage DIR`, which a job can cache), and takes
+what the change starts from in the CI's own variables (or `--base REF`).
+On a pull or merge request that is the base commit the CI names (the
+event's `pull_request.base.sha` on GitHub, `CI_MERGE_REQUEST_DIFF_BASE_SHA`
+on GitLab) when the clone has it, else the branch the request goes into, as
+`origin/<branch>`; on a push, the commit the branch was at, and nothing for
+a new branch. It fetches nothing. Then it reports:
 
 - the findings the change brings: a finding of a changed file is the
   change's when the file at the base did not have it (read from its content

@@ -23,7 +23,9 @@ lynx:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
   script:
     - python -m pip install --quiet "$LYNX_PACKAGE"
-    - git fetch --quiet origin "$CI_MERGE_REQUEST_TARGET_BRANCH_NAME"
+    # lynx ci compares with the merge request's base commit; the target
+    # branch is what it falls back to when the clone lacks that commit.
+    - git fetch --quiet origin "$CI_MERGE_REQUEST_TARGET_BRANCH_NAME" || true
     - |
       set -- ci . --fail-on "$LYNX_FAIL_ON" --codequality gl-code-quality-report.json --sarif lynx.sarif --summary lynx-summary.md
       if [ -n "$LYNX_COVERAGE" ]; then set -- "$@" --coverage "$LYNX_COVERAGE"; fi

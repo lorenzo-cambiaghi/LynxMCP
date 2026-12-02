@@ -191,6 +191,49 @@ def test_the_action_finds_its_base_by_hash_in_a_shallow_checkout(tmp_path):
     assert args[args.index("--base") + 1] == first
 
 
+_CI_VARS = ("GITHUB_ACTIONS", "GITHUB_EVENT_NAME", "GITHUB_EVENT_PATH", "GITHUB_BASE_REF", "CI_PIPELINE_SOURCE",
+            "CI_MERGE_REQUEST_DIFF_BASE_SHA", "CI_MERGE_REQUEST_TARGET_BRANCH_NAME", "CI_COMMIT_BEFORE_SHA")
+
+
+@needs_git
+def test_lynx_ci_takes_the_base_commit_its_ci_names_when_the_clone_has_it(tmp_path, monkeypatch):
+    from lynx import ci
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    run = lambda *a: subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t", *a],  # noqa: E731
+                                    check=True, capture_output=True, text=True).stdout.strip()
+    run("init", "-q")
+    for n in (1, 2):
+        (repo / "a.py").write_text(f"x = {n}\n", encoding="utf-8")
+        run("add", ".")
+        run("commit", "-q", "-m", f"c{n}")
+    first, gone, zeros = run("rev-parse", "HEAD~1"), "ab" * 20, "0" * 40
+    event = tmp_path / "event.json"
+
+    def base(env: dict, payload: dict = None):
+        for var in _CI_VARS:
+            monkeypatch.delenv(var, raising=False)
+        for k, v in env.items():
+            monkeypatch.setenv(k, v)
+        if payload is not None:
+            event.write_text(json.dumps(payload), encoding="utf-8")
+            monkeypatch.setenv("GITHUB_EVENT_PATH", str(event))
+        return ci.auto_base(str(repo))
+
+    gh = {"GITHUB_ACTIONS": "true", "GITHUB_EVENT_NAME": "pull_request", "GITHUB_BASE_REF": "main"}
+    assert base(gh, {"pull_request": {"base": {"sha": first}}}) == first, "the event's base, by hash"
+    assert base(gh, {"pull_request": {"base": {"sha": gone}}}) == "origin/main", "a commit the clone lacks"
+    push = {"GITHUB_ACTIONS": "true", "GITHUB_EVENT_NAME": "push"}
+    assert base(push, {"before": first}) == first
+    assert base(push, {"before": zeros}) is None, "a new branch"
+    gl = {"CI_PIPELINE_SOURCE": "merge_request_event", "CI_MERGE_REQUEST_TARGET_BRANCH_NAME": "main"}
+    assert base({**gl, "CI_MERGE_REQUEST_DIFF_BASE_SHA": first}) == first
+    assert base({**gl, "CI_MERGE_REQUEST_DIFF_BASE_SHA": gone}) == "origin/main"
+    assert base({"CI_PIPELINE_SOURCE": "push", "CI_COMMIT_BEFORE_SHA": first}) == first
+    assert base({"CI_PIPELINE_SOURCE": "push", "CI_COMMIT_BEFORE_SHA": zeros}) is None
+    assert base({}) is None, "outside a CI"
+
+
 def _params(name, n):
     return f"    def {name}(self, " + ", ".join(f"p{i}" for i in range(n)) + "):\n        return 1\n"
 

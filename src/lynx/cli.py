@@ -1346,7 +1346,7 @@ def _cmd_ci(args) -> int:
     if unknown:
         print(f"error: unknown gate {', '.join(unknown)}; gates: {', '.join(ci.GATES)}", file=sys.stderr)
         return 2
-    base = args.base if args.base is not None else ci.auto_base()
+    base = args.base if args.base is not None else ci.auto_base(args.path or ".")
     try:
         r = ci.run(args.path or ".", base=base or None, storage=args.storage, days=args.days,
                    commit_language=args.commit_language,
