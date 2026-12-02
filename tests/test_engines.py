@@ -167,6 +167,46 @@ def test_godot_resources_instanced_scenes_and_the_godot_3_format(tmp_path):
         "a signal to an instanced scene, to a node inside it, and to a node of the scene a scene inherits"
 
 
+def test_a_godot_header_keeps_quotes_brackets_and_spaces_inside_its_values():
+    kind, fields = engines._tscn_header(
+        '[node name="Big \\"B\\"" parent="." groups=["a ]", "b"] instance=ExtResource( 1 )]')
+    assert kind == "node"
+    assert fields == {"name": 'Big "B"', "parent": ".", "groups": '["a ]", "b"]', "instance": "ExtResource( 1 )"}
+    assert engines._tscn_header('[node name="open]') == ("", {}), "a quote that never closes"
+
+
+def test_godot_3_instances_and_the_nearest_instance_of_a_node(tmp_path):
+    def scene(*ext, nodes):
+        head = "".join(f'[ext_resource path="res://{p}" type="{t}" id={i}]\n' for i, (p, t) in enumerate(ext, 1))
+        return "[gd_scene load_steps=3 format=2]\n\n" + head + "\n" + nodes
+
+    _write(tmp_path, {
+        "project.godot": "[application]\n",
+        "boss.tscn": scene(("boss.gd", "Script"), ("eye.gd", "Script"),
+                           nodes='[node name="Boss" type="Node2D"]\nscript = ExtResource( 1 )\n\n'
+                                 '[node name="Eye" type="Sprite" parent="."]\nscript = ExtResource( 2 )\n'),
+        "level.tscn": scene(("boss.tscn", "PackedScene"),
+                            nodes='[node name="Level" type="Node2D"]\n\n'
+                                  '[node name="Big Boss" parent="." groups=[ "foes", "big" ] '
+                                  'instance=ExtResource( 1 )]\n\n'
+                                  '[connection signal="go" from="." to="Big Boss" method="_on_go"]\n'
+                                  '[connection signal="go" from="." to="Big Boss/Eye" method="_on_peek"]\n'),
+        "hard.tscn": scene(("boss.tscn", "PackedScene"),
+                           nodes='[node name="Hard" instance=ExtResource( 1 )]\n\n'
+                                 '[connection signal="go" from="." to="." method="_on_hard"]\n'),
+        "new_eye.tscn": scene(("new_eye.gd", "Script"),
+                              nodes='[node name="Eye" type="Sprite"]\nscript = ExtResource( 1 )\n'),
+        "child.tscn": scene(("hard.tscn", "PackedScene"), ("new_eye.tscn", "PackedScene"),
+                            nodes='[node name="Child" instance=ExtResource( 1 )]\n\n'
+                                  '[node name="Eye" parent="." instance=ExtResource( 2 )]\n\n'
+                                  '[connection signal="go" from="." to="Eye" method="_on_new_look"]\n'),
+    })
+    handlers = engines.engine_index(str(tmp_path))["handlers"]
+    assert handlers["boss.gd"] == {"_on_go", "_on_hard"}, "Godot 3 writes ExtResource( 1 ) in a header"
+    assert handlers["eye.gd"] == {"_on_peek"}
+    assert handlers["new_eye.gd"] == {"_on_new_look"}, "a scene's own instance before the scene it inherits"
+
+
 def test_engine_callbacks_are_named():
     assert {"Update", "OnTriggerEnter2D", "OnInspectorGUI", "_ready", "_physics_process", "_Ready"} <= \
         engines.ENGINE_CALLBACKS

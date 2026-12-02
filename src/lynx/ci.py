@@ -38,12 +38,13 @@ from typing import Optional
 GATES = ("secrets", "findings", "coverage", "rules")
 _FILE_WIDE = ("large_file",)
 _NEVER_NEW = ("file_cycle",)
+_HEX = re.compile(r"[0-9a-fA-F]{4,64}")
 
 
 def _has_commit(root: str, sha: Optional[str]) -> bool:
     """Whether `sha` names a commit this clone has; all zeros (the "before" of
-    a new branch) names none."""
-    if not sha or not sha.strip("0"):
+    a new branch) names none, and neither does what is not a hash."""
+    if not isinstance(sha, str) or not _HEX.fullmatch(sha) or not sha.strip("0"):
         return False
     got = subprocess.run(["git", "-C", root, "cat-file", "-e", f"{sha}^{{commit}}"], capture_output=True)
     return got.returncode == 0

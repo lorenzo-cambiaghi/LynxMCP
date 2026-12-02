@@ -26,7 +26,6 @@ from __future__ import annotations
 
 import os
 import re
-import shlex
 from typing import Iterable, NamedTuple, Optional
 
 UNITY_MESSAGES = frozenset({
@@ -144,17 +143,61 @@ _TSCN_SECTIONS = frozenset({"gd_scene", "gd_resource", "ext_resource", "sub_reso
                             "connection", "editable"})
 
 
+_HEADER_KEY = re.compile(r"\s*(\w+)\s*=\s*")
+
+
+def _quoted(text: str, i: int) -> tuple:
+    """The string whose opening quote is at `i`, unescaped, and the index past
+    its closing quote; ValueError when it never closes."""
+    out, i = [], i + 1
+    while i < len(text):
+        c = text[i]
+        if c == '"':
+            return "".join(out), i + 1
+        if c == "\\" and i + 1 < len(text):
+            i += 1
+            c = text[i]
+        out.append(c)
+        i += 1
+    raise ValueError("unclosed quote")
+
+
+def _bare(text: str, i: int) -> tuple:
+    """A value without quotes around it, up to the first space outside its
+    brackets and strings: `1`, `ExtResource( 1 )`, `["a", "b"]`."""
+    start, depth = i, 0
+    while i < len(text):
+        c = text[i]
+        if c == '"':
+            i = _quoted(text, i)[1]
+            continue
+        if c in "([{":
+            depth += 1
+        elif c in ")]}":
+            depth -= 1
+        elif c.isspace() and depth <= 0:
+            break
+        i += 1
+    return text[start:i], i
+
+
 def _tscn_header(line: str) -> tuple:
     """`[node name="Hud" parent="."]` -> ("node", {"name": "Hud", "parent": "."}).
-    The fields are shell-like words: quoted values may hold spaces, and
-    `id=1` or `instance=ExtResource("3")` need no quotes."""
+    A quoted value may hold spaces; an unquoted one runs to the first space
+    outside its brackets, so Godot 3's `instance=ExtResource( 1 )` is one value."""
+    kind, _, rest = line.strip()[1:-1].strip().partition(" ")
+    fields, i = {}, 0
     try:
-        words = shlex.split(line.strip()[1:-1])
-    except ValueError:  # an unbalanced quote: the header is not read
+        while i < len(rest):
+            key = _HEADER_KEY.match(rest, i)
+            if key is None:
+                break
+            i = key.end()
+            value, i = (_quoted if rest[i:i + 1] == '"' else _bare)(rest, i)
+            fields[key.group(1)] = value
+    except ValueError:  # an unclosed quote: the header is not read
         return "", {}
-    if not words:
-        return "", {}
-    return words[0], dict(w.split("=", 1) for w in words[1:] if "=" in w)
+    return kind, fields
 
 
 def _resource_ref(value: str) -> Optional[str]:
@@ -237,25 +280,24 @@ def read_godot(text: str, file_path: str, root: str) -> GodotFile:
 def _godot_script_at(files: dict, scene: str, path: str, depth: int = 0) -> Optional[str]:
     """The script of the node at `path` in `scene`, looking into the scenes
     instanced there: in main.tscn, `Enemy/Sprite` is `Sprite` of the
-    enemy.tscn instanced as `Enemy`, and `Enemy` is that scene's root."""
+    enemy.tscn instanced as `Enemy`, and `Enemy` is that scene's root.
+    The nearest instance wins: the node itself, then the nodes above it,
+    and the scene this one inherits (instanced at ".") comes last."""
     f = files.get(scene)
     if f is None or depth > 16:  # a scene instancing itself, through others
         return None
     if path in f.attached:
         return f.attached[path]
-    for at, inner in f.instances.items():
-        if at == path:
-            rest = "."
-        elif at == ".":  # an inherited scene: its nodes are the base's
-            rest = path
-        elif path.startswith(at + "/"):
-            rest = path[len(at) + 1:]
-        else:
-            continue
-        got = _godot_script_at(files, inner, rest, depth + 1)
+    at, rest = path, "."
+    while at != ".":
+        inner = f.instances.get(at)
+        got = _godot_script_at(files, inner, rest, depth + 1) if inner else None
         if got:
             return got
-    return None
+        at, _, step = at.rpartition("/")
+        at, rest = at or ".", step if rest == "." else f"{step}/{rest}"
+    inner = f.instances.get(".")
+    return _godot_script_at(files, inner, path, depth + 1) if inner else None
 
 
 def engine_index(root: str, ignored: Iterable[str] = ()) -> dict:

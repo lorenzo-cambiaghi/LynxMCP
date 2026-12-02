@@ -226,6 +226,8 @@ def test_lynx_ci_takes_the_base_commit_its_ci_names_when_the_clone_has_it(tmp_pa
     push = {"GITHUB_ACTIONS": "true", "GITHUB_EVENT_NAME": "push"}
     assert base(push, {"before": first}) == first
     assert base(push, {"before": zeros}) is None, "a new branch"
+    assert base(push, {"before": 123}) is None, "an event that does not hold a hash"
+    assert base(gh, {"pull_request": {"base": {"sha": "HEAD"}}}) == "origin/main", "a name, not a hash"
     gl = {"CI_PIPELINE_SOURCE": "merge_request_event", "CI_MERGE_REQUEST_TARGET_BRANCH_NAME": "main"}
     assert base({**gl, "CI_MERGE_REQUEST_DIFF_BASE_SHA": first}) == first
     assert base({**gl, "CI_MERGE_REQUEST_DIFF_BASE_SHA": gone}) == "origin/main"
