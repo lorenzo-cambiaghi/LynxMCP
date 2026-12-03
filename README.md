@@ -253,7 +253,7 @@ The tool surface is fixed regardless of how many sources you configure, split in
 Select a profile with `--profile core|standard|full`, `LYNX_TOOL_PROFILE`, or `tools.profile` / `tools.include` in `config.json`. Every tool is also a CLI subcommand (`lynx search ...`, `lynx find-definition ApplyDamage`, `lynx impact ApplyDamage`, `lynx graph query --op callers --symbol ApplyDamage`) with `--json` for scripts.
 
 <details>
-<summary><b>All 26 tools and what each answers</b></summary>
+<summary><b>All 27 tools and what each answers</b></summary>
 
 | Tool | Profile | What it answers |
 |---|---|---|
@@ -267,7 +267,7 @@ Select a profile with `--profile core|standard|full`, `LYNX_TOOL_PROFILE`, or `t
 | `file_context(file_path?, tool?, session?, new_string?)` | core | Called by Claude Code's `PostToolUse` hook on `Read` and the edit tools (not the model): once per file and session, the file's users, co-changing files, fix commits and the functions they touched, hotspot rank and tests; at an edit, the co-changing files not edited yet; and other sessions' recent edits of the file. |
 | `find_definition(symbol)` | standard | Where a symbol is defined: full body for the top match, signatures for the rest. |
 | `find_similar(snippet)` | standard | Checks whether a draft duplicates existing code and ranks similar implementations. |
-| `graph_query(operation, symbol?, depth?)` | standard | `callers`, `callees`, `subclasses`, `superclasses` (the whole hierarchy in one call with `depth` 1-10), `imports`, `neighbors`, `shortest_path`, `overview`, `surprising_connections`, `audit` (a C# package's SOLID findings, each with the files its refactor touches), `status`. |
+| `graph_query(operation, symbol?, depth?)` | standard | `callers`, `callees`, `subclasses`, `superclasses` (the whole hierarchy in one call with `depth` 1-10), `imports`, `neighbors`, `shortest_path`, `overview`, `surprising_connections`, `cycles` (and where to cut them), `flows` (entry points and their call trees), `rules` (references that break `.lynx-rules.json`), `matrix` (references between folders), `audit` (a C# package's SOLID findings, each with the files its refactor touches), `status`. |
 | `repo_overview()` | standard | Languages, frameworks, entry points and build/test/run commands. |
 | `search_diff(query, base?)` | standard | Search scoped to files changed against a base branch, useful for code review. |
 | `history(target?, days?, symptom?)` | standard | From git, before an edit: how often a file or folder changes, who wrote it, the files that usually change in the same commits, and its fix commits. With a stack trace or an error as `symptom`, the recent commits likeliest to have brought it. |
@@ -296,7 +296,7 @@ Search and the code graph are also exposed over a local HTTP API (`/api/v1`) wit
 - **[Coral 1.x](docs/CORAL.md):** point it at `/api/v1/openapi.json` to add Lynx as a typed provider next to GitHub or Sentry (Coral 0.x SQL tables continue to work).
 - **[DuckDB](docs/DUCKDB.md):** query Lynx directly via `read_ndjson_auto('http://127.0.0.1:8765/api/v1/search?...')` to join code relevance with git churn, logs or tickets.
 - **[Steampipe](integrations/steampipe/steampipe-plugin-lynx/):** `lynx_source`, `lynx_search` and `lynx_graph` SQL tables ([prebuilt binaries](https://github.com/lorenzo-cambiaghi/LynxMCP/releases?q=steampipe)).
-- **[GitHub Action](integrations/github-action/):** posts downstream callers and related code on pull requests.
+- **GitHub Actions:** the repository itself is an action (`uses: lorenzo-cambiaghi/LynxMCP@main`) that runs `lynx ci` with no index; [a second one](integrations/github-action/) builds the index and posts downstream callers and related code on pull requests.
 - **[Agent rules](integrations/agent-rules/lynx-rules.md) & [MCP recipes](docs/MCP_RECIPES.md):** drop-in `CLAUDE.md` / `AGENTS.md` pointer and workflows combining Lynx with GitHub, Sentry and Jira. `lynx brief --write CLAUDE.md` adds a short map of the codebase to that file between two markers (build and test commands, the main parts from the foundations up, cycles and, with git, hotspots); a later run rewrites only what is between them.
 
 <p align="center">
@@ -318,7 +318,7 @@ Search and the code graph are also exposed over a local HTTP API (`/api/v1`) wit
 | [DuckDB](docs/DUCKDB.md) / [Steampipe](integrations/steampipe/steampipe-plugin-lynx/) | Code search and code graph as SQL tables |
 | [Agent rules snippet](integrations/agent-rules/lynx-rules.md) | Short pointer for `AGENTS.md` / `CLAUDE.md` |
 | [MCP recipes](docs/MCP_RECIPES.md) | Combining Lynx with GitHub, Sentry and Jira MCP servers |
-| [GitHub Action](integrations/github-action/) | Automated PR impact analysis on every pull request |
+| [GitHub Action](integrations/github-action/) | PR impact analysis from the index on every pull request (the checks with no index: [`action.yml`](action.yml)) |
 | [config.example.json](config.example.json) | Annotated v2 configuration reference |
 
 ## Status & License

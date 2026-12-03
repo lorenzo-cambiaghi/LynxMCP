@@ -144,14 +144,35 @@ After an edit, `change_risk` reads the uncommitted changes (or a branch against 
 1. a folder, or the whole source
 2. the hotspots and the check
 
+### What to fix first
+
+The view "fix first" lists what the syntax tree shows in a folder (long, deeply nested or repeated code, empty catch blocks, work inside loops), the serious ones in code that changes first, each with its first step and the tests that reach it. The mark field keeps a verdict on a finding by its id.
+
+<img src="img/manager/15-health-queue.png" alt="What to fix first" width="900">
+
+1. the view
+2. a verdict on a finding
+3. the findings, in order
+
+### The wiki
+
+The Wiki page gives each folder and file a page built from the code, with no model: what it is for, its public symbols and their signatures, what it uses and what uses it, the tests that reach it, and from git its owners and latest commits. Every path links to its own page.
+
+<img src="img/manager/16-wiki.png" alt="The wiki" width="900">
+
+1. the file and what it is for
+2. its public symbols
+3. what uses it, by references
+4. its latest commits
+
 ### Doctor
 
 Doctor runs the same checks as `lynx manager doctor`: the config, the embedding model, each index and the editors connected.
 
-<img src="img/manager/15-doctor.png" alt="Doctor" width="900">
+<img src="img/manager/17-doctor.png" alt="Doctor" width="900">
 
 ### Config
 
 The raw `config.json`, with the validation the command line uses and a backup of the previous version on every save.
 
-<img src="img/manager/16-config.png" alt="Config" width="900">
+<img src="img/manager/18-config.png" alt="Config" width="900">

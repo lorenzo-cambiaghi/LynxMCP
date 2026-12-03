@@ -92,14 +92,46 @@ def add_project(page, run):
     page.fill("#path-input", str(run.project))
     page.click("#detect-btn")
     page.wait_for_function("document.querySelector('#detect-result').innerText.includes('Detected')"
-                           " || document.querySelector('#extensions-input').value.length > 0",
-                           timeout=30_000)
+                           " || document.querySelector('#extensions-input').value.length > 0")
     page.fill("#name-input", SOURCE)
 
 
 def _paused() -> bool:
     flag = os.environ.get("LYNX_PAUSE_FILE", "").strip()
     return bool(flag) and os.path.exists(flag)
+
+
+# The waits for the manager's own work (an index build, a graph query) end
+# when the work is done, or when nothing has moved for STALL seconds: next to
+# other builds, at idle priority, the first index took more than 10 minutes.
+STALL = 900
+
+
+def _storage_moved(run) -> float:
+    """The newest write under the sample project's index and graph."""
+    newest = 0.0
+    for dirpath, _dirs, files in os.walk(run.root / "lynx" / "storage" / SOURCE):
+        for f in files:
+            try:
+                newest = max(newest, os.path.getmtime(os.path.join(dirpath, f)))
+            except OSError:
+                pass
+    return newest
+
+
+def _wait(run, done: Callable[[], bool], what: str):
+    """Until `done()`, while the manager keeps writing its index or graph;
+    the pause file stops the clock."""
+    last, moved = None, time.time()
+    while not done():
+        if run.ui.poll() is not None:
+            raise RuntimeError(f"{what}: the manager exited; see {run.root / 'manager.log'}")
+        now = _storage_moved(run)
+        if _paused() or now != last:
+            last, moved = now, time.time()
+        elif time.time() - moved > STALL:
+            raise RuntimeError(f"{what}: nothing written for {STALL // 60} minutes")
+        time.sleep(2)
 
 
 def submit_and_build(page, run):
@@ -109,28 +141,22 @@ def submit_and_build(page, run):
     page.fill("#path-input", str(run.project))
     page.fill("#name-input", SOURCE)
     page.click("#submit-btn")
-    deadline = time.time() + 600
-    last, steady = -1, 0
-    while time.time() < deadline:
-        if _paused():           # the manager's indexing waits meanwhile
-            deadline += 2
-            time.sleep(2)
-            continue
+
+    def built() -> bool:
+        # The build writes the index's last update, then the graph's.
         status = run.api(f"/api/sources/{SOURCE}/status") or {}
-        count = status.get("chunk_count") or 0
-        steady = steady + 1 if count and count == last else 0
-        if steady >= 3:
-            return
-        last = count
-        time.sleep(2)
-    raise RuntimeError("the sample project was not indexed in 10 minutes")
+        graph = status.get("graph") or {}
+        return bool(status.get("chunk_count") and status.get("last_update")
+                    and graph.get("files_indexed") and graph.get("last_update"))
+
+    _wait(run, built, "the sample project's first build")
 
 
 def search(page, run):
     page.fill("form[hx-post='/api/playground/search'] input[name='query']",
               "where the prompt hook builds its map of the code")
     page.click("form[hx-post='/api/playground/search'] button[type='submit']")
-    page.wait_for_selector("#search-results *", timeout=60_000)
+    page.wait_for_selector("#search-results *")
 
 
 def describe(page, run):
@@ -139,7 +165,7 @@ def describe(page, run):
     page.fill(f"{form} input[name='symbol']", "fuse")
     page.fill(f"{form} input[name='file']", "prompt_hook")
     page.click(f"{form} button[type='submit']")
-    page.wait_for_selector("#describe-results *", timeout=60_000)
+    page.wait_for_selector("#describe-results *")
 
 
 def callers(page, run):
@@ -147,16 +173,15 @@ def callers(page, run):
     page.select_option("#pg-graph-op", "callers")
     page.fill("form[hx-post='/api/playground/graph_query'] input[name='symbol']", "fuse")
     page.click("form[hx-post='/api/playground/graph_query'] button[type='submit']")
-    page.wait_for_selector("#graph-results *", timeout=60_000)
+    page.wait_for_selector("#graph-results *")
 
 
 def map_hotspots(page, run):
-    page.wait_for_function("document.getElementById('arch-status').style.display === 'none'", timeout=120_000)
+    page.wait_for_function("document.getElementById('arch-status').style.display === 'none'")
     page.click("[data-lines='main']")
     page.wait_for_timeout(400)
     page.select_option("#arch-color", "hotspot")
-    page.wait_for_function("!document.getElementById('arch-ovlegend').textContent.startsWith('Reading')",
-                           timeout=120_000)
+    page.wait_for_function("!document.getElementById('arch-ovlegend').textContent.startsWith('Reading')")
     page.wait_for_timeout(500)
 
 
@@ -167,7 +192,7 @@ def map_part(page, run):
         .find(g => g.querySelector('title') && g.querySelector('title').textContent.split('\\n')[0] === name);
         if (!n) throw new Error('no part named ' + name);
         n.dispatchEvent(new MouseEvent('click', {bubbles: true})); }""", "builder.py")
-    page.wait_for_selector("#arch-more *", timeout=60_000)
+    page.wait_for_selector("#arch-more *")
     page.wait_for_timeout(500)
 
 
@@ -177,7 +202,7 @@ def _git_tab(page, form, fields, results):
     for name, value in fields.items():
         page.fill(f"{form} input[name='{name}']", value)
     page.click(f"{form} button[type='submit']")
-    page.wait_for_selector(f"{results} *", timeout=180_000)
+    page.wait_for_selector(f"{results} *")
 
 
 def history(page, run):
@@ -206,23 +231,28 @@ def _wait_for_graph(run, path):
     live = hashlib.sha256(path.read_bytes()).hexdigest()
     hashes = run.root / "lynx" / "storage" / SOURCE / "graph" / "file_hashes.json"
     key = os.path.normpath(str(path))
-    deadline = time.time() + 180
-    while time.time() < deadline:
-        if _paused():
-            deadline += 2
-        else:
-            try:
-                seen = (json.loads(hashes.read_text(encoding="utf-8")).get(key) or {}).get("sha256")
-            except (OSError, ValueError):
-                seen = None
-            if seen == live:
-                return
-        time.sleep(2)
-    raise RuntimeError("change_risk scene: the graph did not take the edit in 3 minutes")
+
+    def taken() -> bool:
+        try:
+            return (json.loads(hashes.read_text(encoding="utf-8")).get(key) or {}).get("sha256") == live
+        except (OSError, ValueError):
+            return False
+
+    _wait(run, taken, "change_risk scene: the graph taking the edit")
 
 
 def health(page, run):
     _git_tab(page, "health", {"target": "src/lynx"}, "#health-results")
+
+
+def health_queue(page, run):
+    page.click("button[data-tab='diff']")
+    page.select_option("form[hx-post='/api/playground/health'] select[name='view']", "queue")
+    _git_tab(page, "health", {"target": "src/lynx/graph"}, "#health-results")
+
+
+def wiki(page, run):
+    page.wait_for_selector("#wiki-page")
 
 
 SCENES = [
@@ -342,11 +372,32 @@ SCENES = [
           callouts=[("form[hx-post='/api/playground/health'] input[name='target']", "a folder, or the whole source"),
                     ("#health-results", "the hotspots and the check", "top-left")],
           full_page=True),
-    Scene("15-doctor", "expert", "Doctor",
+    Scene("15-health-queue", "expert", "What to fix first",
+          "The view \"fix first\" lists what the syntax tree shows in a folder (long, "
+          "deeply nested or repeated code, empty catch blocks, work inside loops), the "
+          "serious ones in code that changes first, each with its first step and the "
+          "tests that reach it. The mark field keeps a verdict on a finding by its id.",
+          "/playground", act=health_queue,
+          callouts=[("form[hx-post='/api/playground/health'] select[name='view']", "the view", "below"),
+                    ("form[hx-post='/api/playground/health'] input[name='mark']", "a verdict on a finding"),
+                    ("#health-results", "the findings, in order", "top-left")],
+          viewport=(1280, 1500)),
+    Scene("16-wiki", "expert", "The wiki",
+          "The Wiki page gives each folder and file a page built from the code, with no "
+          "model: what it is for, its public symbols and their signatures, what it uses "
+          "and what uses it, the tests that reach it, and from git its owners and latest "
+          "commits. Every path links to its own page.",
+          "/wiki?source=" + SOURCE + "&path=src/lynx/graph/builder.py", act=wiki,
+          callouts=[("#wiki-page h2", "the file and what it is for"),
+                    ("text=Public symbols", "its public symbols"),
+                    ("#wiki-page h3:has-text('Used by')", "what uses it, by references"),
+                    ("text=Latest commits", "its latest commits")],
+          full_page=True),
+    Scene("17-doctor", "expert", "Doctor",
           "Doctor runs the same checks as `lynx manager doctor`: the config, the "
           "embedding model, each index and the editors connected.",
           "/doctor", full_page=True),
-    Scene("16-config", "expert", "Config",
+    Scene("18-config", "expert", "Config",
           "The raw `config.json`, with the validation the command line uses and a "
           "backup of the previous version on every save.",
           "/config", full_page=True),
@@ -429,7 +480,7 @@ class Run:
 
     def api(self, path):
         try:
-            with urllib.request.urlopen(f"http://127.0.0.1:{self.port}{path}", timeout=5) as r:
+            with urllib.request.urlopen(f"http://127.0.0.1:{self.port}{path}", timeout=30) as r:
                 return json.loads(r.read().decode("utf-8") or "null")
         except Exception:
             return None
@@ -673,6 +724,7 @@ def main():
                 ctx = browser.new_context(viewport={"width": WIDTH, "height": HEIGHT})
                 ctx.add_init_script(f"localStorage.setItem('lynx_ui_mode', '{mode}')")
                 page = ctx.new_page()
+                page.set_default_timeout(STALL * 1000)   # what the page waits for is the manager's work
                 for scene in (s for s in SCENES if s.mode == mode):
                     w, h = scene.viewport or (WIDTH, HEIGHT)
                     page.set_viewport_size({"width": w, "height": h})

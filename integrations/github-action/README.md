@@ -75,8 +75,9 @@ What gets indexed: every committed file whose extension is in
 has no `node_modules`, `dist` or build artifacts (they are git-ignored), so
 those are not indexed. If your repo commits a large vendored or generated tree
 (`vendor/`, `Pods/`, generated SDKs), point the source `path` at your source
-subdirectory (e.g. `src/`) instead of `.`. Lynx's `ignored_path_fragments`
-only affects the live file watcher, not a one-shot build.
+subdirectory (e.g. `src/`) instead of `.`, or list those folders in the
+source's `ignored_path_fragments` (`"/vendor/"`): the build leaves them out,
+as the watcher does.
 
 ---
 

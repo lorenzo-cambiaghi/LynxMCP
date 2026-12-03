@@ -17,7 +17,7 @@ tickets, PRs, errors and owners, and the agent connects them.
 | `deep_search` | same, heavier. Escalate when `search` is weak or empty. |
 | `find_definition` / `find_usages` | exact symbol definition / all call sites. |
 | `find_tests_for` / `find_similar` | tests covering a symbol / structurally similar code. |
-| `graph_query` | call graph + inheritance + imports: `callers`, `callees`, `subclasses`, `superclasses`, `imports`, `neighbors`, `shortest_path`, `overview`, `surprising_connections`, `status`. |
+| `graph_query` | call graph + inheritance + imports: `callers`, `callees`, `subclasses`, `superclasses`, `imports`, `neighbors`, `shortest_path`, `overview`, `surprising_connections`, `cycles`, `flows`, `rules`, `matrix`, `audit`, `status`. |
 | `search_diff` | what changed *semantically* vs a git base (needs git integration). |
 
 Companion servers referenced below (any equivalent works): **GitHub** (PRs,

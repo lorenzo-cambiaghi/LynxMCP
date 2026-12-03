@@ -67,8 +67,8 @@ each source the server auto-generates the right set of MCP tools at boot.
 ### Search tools
 
 Two search tools (a fixed set: they take a `source` argument and are not
-generated per source). `search` is in every tool profile, `deep_search` from
-`standard` up; see [Tool profiles](#tool-profiles).
+generated per source). `search` is in every tool profile, `deep_search` in
+`full` only; see [Tool profiles](#tool-profiles).
 
 | Tool | What it does |
 |---|---|
@@ -95,8 +95,8 @@ picks the right tool based on the docstring of each `search`.
 
 Search tells you *where* something is. The optional **graph layer** tells
 you *how things are connected*. Add `graph: { enabled: true }` to a
-codebase source in `config.json` and 9 extra graph operations come online,
-all under the single `graph_query(operation, ...)` tool:
+codebase source in `config.json` and the `graph_query(operation, ...)`
+tool comes online with these operations:
 
 | `graph_query` operation | What it answers |
 |---|---|
@@ -113,6 +113,7 @@ all under the single `graph_query(operation, ...)` tool:
 | `graph_query("flows")(function?)` | "Where does the program start, and what does this entry point call?" |
 | `graph_query("rules")()` | "Which references break the rules in `.lynx-rules.json`?" |
 | `graph_query("matrix")(folder?)` | "How many references go from each folder to each other?" |
+| `graph_query("audit")(package)` | "Which types of this C# package break a SOLID principle, and what does each refactor touch?" |
 
 See [Structure: cycles, flows, rules, matrix](#structure-cycles-flows-rules-matrix).
 Plus `graph_query("status")()` for diagnostics. None of these are registered
@@ -267,11 +268,11 @@ lynx manager init   # writes default config + pre-downloads embedding model
 lynx manager ui     # opens the web panel; add your sources from there
 ```
 
-(When LynxMCP lands on PyPI the source URL becomes just `lynx`, e.g.
-`pipx install lynx-mcp`.)
+The package on PyPI is `lynx-mcp`; the command it installs is `lynx`.
 
-To upgrade later: `pipx upgrade lynx` (or `uv tool upgrade lynx`).
-To uninstall: `pipx uninstall lynx` (or `uv tool uninstall lynx`).
+To upgrade later: `lynx update`, which finds how Lynx was installed, or
+`pipx upgrade lynx-mcp` (`uv tool upgrade lynx-mcp`).
+To uninstall: `pipx uninstall lynx-mcp` (or `uv tool uninstall lynx-mcp`).
 
 ### Zero-terminal launch (for beginners)
 
@@ -424,7 +425,7 @@ lynx source add myproject --type codebase --path /path/to/repo --build
 
 ### `lynx manager doctor`: full diagnostic
 
-<img src="img/manager/15-doctor.png" alt="Doctor in LynxManager" width="800">
+<img src="img/manager/17-doctor.png" alt="Doctor in LynxManager" width="800">
 
 ```bash
 lynx manager doctor
@@ -595,11 +596,14 @@ index, and only the one that owns it does the indexing (see
 - **Playground**: tabbed forms for every tool the MCP server exposes:
   `search` and `deep_search`; `find_definition` / `find_usages` /
   `find_tests_for` / `find_similar`; the composed `describe_symbol`,
-  `impact`, `module_summary` and `repo_overview`; all ten `graph_query`
-  operations behind one operation selector; `export_graph`, which writes a
-  shareable view and links straight to it; and, in the Git tab,
-  `search_diff`, `history`, `change_risk` and `health`. Faster than
-  spinning up a client to validate that a query works.
+  `impact`, `module_summary` and `repo_overview`; every `graph_query`
+  operation behind one operation selector; `export_graph`, which writes a
+  shareable view and links straight to it; `dead_code`, `doc_drift`, `why`
+  and `recipe`; and, in the Git tab, `search_diff`, `history`,
+  `change_risk` and `health`, whose views are the hotspots, the findings
+  to fix first, all findings and the refactoring plans, with a field to
+  mark a finding. Faster than spinning up a client to validate that a
+  query works.
 
   The composed tools and the graph operations show their output verbatim,
   in the same text your AI client receives. The point of a playground is to
@@ -628,7 +632,15 @@ index, and only the one that owns it does the indexing (see
   the graph: a call made through a framework, an HTTP route or a
   subprocess is not seen, so it is a lead, not a coverage report). Commits come from git
   (`git_integration`); a commit touching several files of a part counts
-  once. The download button saves the view as an SVG file.
+  once. A link that breaks a rule of `.lynx-rules.json` is drawn in
+  dashed violet whatever *Lines* shows, and its tooltip names the rule.
+  The download button saves the view as an SVG file.
+- **Wiki**: a page for each folder and code file of a source with the
+  graph, built from the code with no model: what it is for, its public
+  symbols with their signatures, what it uses and what uses it, the tests
+  that reach it, and from git its owners, hotspots and latest commits,
+  with the decisions that govern it. Every path links to its page. See
+  [A wiki from the code](#a-wiki-from-the-code).
 - **Feedback** (dashboard card): the reports your AI clients filed when
   they exhausted search and still couldn't find what they needed. Each one
   names a source, a filter or a chunking setting worth a second look. Local
@@ -1070,7 +1082,7 @@ handle.
 | PDF type | Result | Notes |
 |---|---|---|
 | **Born-digital** (Word/LaTeX/web → PDF) | ✅ Works | ~90% of real-world technical PDFs. |
-| **Multi-column papers** (academic / IEEE) | ⚠️ OK with `pypdf`, good with `pymupdf` | Reading order can be wrong with the default. Install `lynx[pdf-fast]` for these. |
+| **Multi-column papers** (academic / IEEE) | ⚠️ OK with `pypdf`, good with `pymupdf` | Reading order can be wrong with the default. Install `lynx-mcp[pdf-fast]` for these. |
 | **Tables and forms** | ✅ Extracted as flattened text | Searchable but structure not preserved. |
 | **Password-protected** | ❌ Skipped | Status `skipped_password`. Decryption with a password store is out of scope (for now). |
 | **Scanned PDFs** (no text layer) | ❌ Skipped | Status `skipped_empty`. No OCR support: Tesseract would need system binaries + ~200 MB of models, which breaks the "100% local zero-deps" promise. Convert externally if you need them. |
@@ -1129,8 +1141,8 @@ absolute path where you cloned this repo.
 > Tip on Windows: in JSON, you can use either forward slashes (`C:/Users/...`)
 > or escaped backslashes (`C:\\Users\\...`). Forward slashes are simpler.
 
-All snippets below assume the package is installed (`pip install -e .` from
-the repo, or eventually `pip install lynx-mcp`) and that you
+All snippets below assume the package is installed (`pipx install lynx-mcp`,
+or `pip install -e .` from the repo) and that you
 have a `config.json` somewhere on disk.
 
 > **Startup.** `lynx serve` answers `initialize` in about a second; the
@@ -1596,7 +1608,7 @@ or its history:
 | Part | From |
 |---|---|
 | what it is for | a file's module docstring, or the comment block that opens it (`///` summaries, `/** */`, `#` or `//` lines); a folder's `README`, or its `__init__.py` docstring |
-| public symbols | the graph's types and functions of the file, without a leading underscore or a `private`, `protected` or `internal` declaration, with their signature and the first line of their doc |
+| public symbols | the graph's types and functions of the file that its language makes public, with their signature and the first line of their doc. C# and Java need `public` (an interface's members are public unless they say `private`, `protected` or `internal`), Swift `public` or `open`, Rust `pub` (not `pub(crate)` or `pub(super)`); Go exports a capital; C hides `static`; Python, Ruby and GDScript hide a leading underscore; the other languages hide `private`, `protected` and `internal`. A member of a hidden type is hidden too |
 | uses, used by | the references the graph binds between files, with their counts |
 | tests that reach it | test functions that call into the file within four calls |
 | owners, hotspots, latest commits | the git history (when the source reads it) |
@@ -1791,10 +1803,12 @@ few it doesn't. Useful for debugging the index, scripting a headless or
 CI install, or just querying the codebase without opening an AI
 assistant.
 
-Every MCP tool has a CLI command with the same name (underscores become
-hyphens), so the [tool table](#the-mcp-tools-you-get) doubles as the CLI
-reference. The two surfaces render identically: what you read in the
-terminal is what the model reads.
+The MCP tools that answer questions have a CLI command with the same name
+(underscores become hyphens; `graph_query` and `export_graph` are
+`lynx graph query` and `lynx graph export`), so the
+[tool table](#the-mcp-tools-you-get) doubles as the CLI reference. The two
+surfaces render identically: what you read in the terminal is what the
+model reads.
 
 ```text
 lynx [--version] [-h] COMMAND ...
@@ -1802,8 +1816,18 @@ lynx [--version] [-h] COMMAND ...
   serve          Run the MCP server (default if no command is given)
   build          Check every file of a source and re-index what changed
   reset          Wipe a source's index and rebuild it from scratch
-  search         Run an ad-hoc search query (no MCP client needed)
-  deep-search    Multi-query escalation when `search` came back weak
+  status         Show RAG status: git state, last update, config drift
+  list-sources   Enumerate configured sources
+  source         Add / remove sources without the web UI
+                   source add     Append a source block to config.json
+                   source remove  Drop one (optionally purging its index)
+  connect        Wire Lynx into an AI editor (Claude Code, Cursor, ...)
+  update         Check for a newer release and upgrade to it
+  migrate-config Convert a v1 config.json to the v2 schema
+
+  The MCP tools:
+  search           Run an ad-hoc search query (no MCP client needed)
+  deep-search      Multi-query escalation when `search` came back weak
   find-definition  Where is a symbol defined?
   find-usages      Where is it referenced?
   find-tests-for   Which tests exercise it?
@@ -1813,23 +1837,35 @@ lynx [--version] [-h] COMMAND ...
   repo-overview    Languages, frameworks, entry points
   module-summary   What a file contains and how it connects
   search-diff      Search only what you changed vs a base branch
-  status         Show RAG status: git state, last update, config drift
-  list-sources   Enumerate configured sources
-  source         Add / remove sources without the web UI
-                   source add     Append a source block to config.json
-                   source remove  Drop one (optionally purging its index)
+  history          Churn, owners, co-changing files and fixes of a path
+  change-risk      What uncommitted changes (or a branch) touch and may break
+  health           Hotspots, the findings to fix first, refactoring plans
+  dead-code        Functions, methods and types nothing reaches
+  doc-drift        Docs that name what the code no longer has
+  recipe           What a complete addition of another one touches
+  why              The decisions the repository records
+
+  On the command line only:
+  brief          A short map of the codebase for CLAUDE.md / AGENTS.md
+  wiki           The page of a folder or file, built from the code
+  suspects       The recent commits likeliest to have brought a symptom
+  ci             The checks of a CI job on a change, with no index
+  secrets        Secrets and risky patterns, in the files or the history
+  coverage       Import a coverage report, or check it against a minimum
+  runtime        Import profiles and timings, tied to the graph's functions
+  distill        Run a command and print what an agent needs of its output
+  expand         Print the whole output distill kept under a reference
   graph          Manage and query the per-source knowledge graph layer
                    graph build    Rebuild graph for a source
                    graph status   Show node / edge counts, by language / kind
-                   graph query    Ask the graph: callers, callees, overview, ...
+                   graph query    Ask the graph: callers, callees, cycles, ...
                    graph export   Write a shareable offline graph view
-  manager        Setup / install / diagnose / web UI (new in v0.9)
+  manager        Setup / install / diagnose / web UI
                    manager init      Bootstrap config + model
                    manager doctor    Full diagnostic report
                    manager install   Extras + HF model download
                    manager feedback  Summarize the local feedback log
                    manager ui        Local web panel (FastAPI + HTMX)
-  migrate-config Convert a v1 config.json to the v2 schema
 ```
 
 > Every example in this section can be invoked equivalently as
@@ -2340,9 +2376,8 @@ time, and config drift.
 ### Graph tools (opt-in)
 
 When a codebase source has `graph: { enabled: true }`, the server
-auto-registers 10 extra tools for it (9 query tools + 1 status tool).
-Names follow the same `<verb>_<source>` convention as the search tools so
-the AI client picks the right one from its tool list:
+registers the `graph_query` tool, whose `operation` picks one of these
+(`source` picks the codebase when there are several):
 
 | Tool | Answers | When to call |
 |---|---|---|
@@ -2355,6 +2390,11 @@ the AI client picks the right one from its tool list:
 | `graph_query("shortest_path")(source, target, max_hops?)` | "How does A reach B?" | "Why does the checkout flow end up touching the audit logger?" |
 | `graph_query("overview")(top_n_gods?, min_community_size?)` | God-nodes + communities + stats | Start an unfamiliar session: get a high-level map first. |
 | `graph_query("surprising_connections")(top_n?)` | Top bridge edges by edge betweenness | Spot god-class / hidden-coupling antipatterns. |
+| `graph_query("cycles")(folder?)` | Folders and files that depend on each other in a circle, and the direction with the fewest references, where a cut costs least | Before untangling a package, or when a build order goes wrong. |
+| `graph_query("flows")(function?)` | The entry points, and the call tree from one (each branch says why it stops) | Learning what a program does from where it starts. |
+| `graph_query("rules")()` | References that break the rules in `.lynx-rules.json` | Before a merge, when a layer must not reach another. |
+| `graph_query("matrix")(folder?)` | How many references go from each folder to each other | Seeing which parts lean on which. |
+| `graph_query("audit")(package)` | SOLID findings for a C# package, each with the files, callers, projects and tests its refactor touches | Before refactoring a package with an AI: the fence to stay inside. |
 
 Plus `graph_query("status")()` for diagnostics (node / edge counts, by
 language, by relation, last update timestamp).
@@ -2830,7 +2870,7 @@ graph but still feed search.
 
 When `graph.enabled=true` on a source, Lynx exposes these graph operations on
 top of the usual `search` / `deep_search`, all through the single
-`graph_query(operation, ...)` tool (9 query operations plus
+`graph_query(operation, ...)` tool (14 operations plus
 `graph_query("status")` for diagnostics):
 
 | Tool | Answers |
@@ -2844,6 +2884,11 @@ top of the usual `search` / `deep_search`, all through the single
 | `graph_query("shortest_path")(source, target)` | "How does A reach B?" |
 | `graph_query("overview")()` | "What are the main abstractions?" (god nodes + communities) |
 | `graph_query("surprising_connections")()` | Bridge edges between distant communities (god-class antipatterns) |
+| `graph_query("cycles")(folder?)` | "Which folders and files depend on each other in a circle?" |
+| `graph_query("flows")(function?)` | "Where does the program start, and what does it call from there?" |
+| `graph_query("rules")()` | "Which references break `.lynx-rules.json`?" |
+| `graph_query("matrix")(folder?)` | "How many references go from each folder to each other?" |
+| `graph_query("audit")(package)` | "Which types of this C# package break a SOLID principle?" |
 
 Plus `graph_query("status")()` for diagnostics.
 
@@ -2942,8 +2987,9 @@ Fields **not** tracked (changing them does not trigger drift):
 `watcher.*`, `git_integration.*`, `loading_timeout_seconds`,
 `search.default_top_k`, `storage_path`, `ignored_path_fragments`. The first
 four are runtime-only behavior; `storage_path` is the database itself
-(changing it means a different database, not a drift); `ignored_path_fragments`
-currently only filters file-watcher events, not the indexing pipeline.
+(changing it means a different database, not a drift); a change to
+`ignored_path_fragments` needs no rebuild, since the next build drops the
+files it now leaves out and indexes the ones it lets back in.
 
 ---
 
@@ -2989,20 +3035,19 @@ changes.
                              | MCP / JSON-RPC over stdio
 +----------------------------v---------------------------------------+
 | server.py  (FastMCP)                                               |
-|   - per-source search tools: search / deep_search    |
-|   - per-source graph tools (opt-in): graph_query("callers"),           |
-|     graph_query("callees"), graph_query("subclasses"),                     |
-|     graph_query("superclasses"), graph_query("imports"),                   |
-|     graph_query("neighbors"), graph_query("shortest_path"),                    |
-|     graph_query("overview"), graph_query("surprising_connections"),  |
-|     graph_query("status")                                            |
-|   - per-source combined tools (codebase only):                     |
-|     find_definition, find_usages,                    |
-|     find_tests_for, find_similar                     |
-|   - per-source diff tool (when git_integration.enabled=true):      |
-|     search_diff                                             |
-|   - global tools: list_sources / search /              |
-|     deep_search / update_source_index / get_rag_status |
+|   - search tools: search / deep_search                             |
+|   - graph_query (graph layer on): callers, callees, subclasses,    |
+|     superclasses, imports, neighbors, shortest_path, overview,     |
+|     surprising_connections, audit, cycles, flows, rules, matrix,   |
+|     status; export_graph, dead_code                                |
+|   - codebase tools: find_definition, find_usages, find_tests_for,  |
+|     find_similar, describe_symbol, impact, module_summary,         |
+|     repo_overview, doc_drift, why                                  |
+|   - git tools (git_integration on): search_diff, history,          |
+|     change_risk, recipe; health (with the graph too)               |
+|   - hook tools: prompt_hook, read_guard, file_context              |
+|   - global tools: list_sources / update_source_index /             |
+|     get_rag_status / feedback                                      |
 +----------------------------+---------------------------------------+
                              |
 +----------------------------v---------------------------------------+
@@ -3032,7 +3077,8 @@ changes.
      |   |               |              |
      |   | extractor.py  | tree-sitter walk: classes, functions,
      |   |               | calls, inherits, imports, contains.
-     |   |               | 17 langs, reuses chunking._get_parser.
+     |   |               | 19 grammars (the chunker's but SQL), reuses
+     |   |               | chunking._get_parser.
      |   |               |
      |   | builder.py    | GraphLayer: nx.DiGraph in RAM + JSON on
      |   |               | disk. SHA-incremental rebuild. Cross-file
@@ -3058,7 +3104,7 @@ changes.
 | chunk_file:  |    |   file_hashes.json     SHA-256 per file       |
 |              |    |   owner.json           the indexing session   |
 | tree-sitter  |    |   graph/               (only if graph.enabled)|
-| 17 langs +   |    |     nodes.json         all nodes              |
+| 20 grammars +|    |     nodes.json         all nodes              |
 | SentenceSplit|    |     edges.json         all edges              |
 |              |    |     raw_calls.json     unresolved calls       |
 | HF embeddings|    |     raw_inherits.json  unresolved bases       |
@@ -3117,7 +3163,7 @@ lynx/
 │       └── graph/             Opt-in knowledge graph layer (new in v0.5 / extended in v0.6)
 │           ├── __init__.py    Public API: GraphLayer + 7 query funcs + 3 analyzers
 │           ├── extractor.py   LangGraphRules + extract_file(): single-file walker,
-│           │                  17 langs, classes / functions / imports / calls /
+│           │                  19 grammars, classes / functions / imports / calls /
 │           │                  base-lists (inherits)
 │           ├── builder.py     GraphLayer: SHA cache, cross-file resolution,
 │           │                  atomic JSON persistence, watcher sync, bootstrap
@@ -3140,7 +3186,7 @@ lynx/
 │   ├── test_tree_sitter.py         Unit tests for the AST chunker (18 languages)
 │   ├── test_webdoc.py              Webdoc backend (crawl + extract) with mocked HTTP
 │   ├── test_hybrid_vs_dense.py     Side-by-side dense vs hybrid benchmark
-│   ├── test_graph_extractor.py     Graph extractor unit tests (15 scenarios, 17 langs)
+│   ├── test_graph_extractor.py     Graph extractor unit tests (16 scenarios)
 │   ├── test_graph_builder.py       GraphLayer build / persist / SHA / cross-file
 │   ├── test_graph_analyzer.py      god_nodes / communities / surprising_connections
 │   ├── test_graph_query.py         get_callers / get_callees / shortest_path / ...

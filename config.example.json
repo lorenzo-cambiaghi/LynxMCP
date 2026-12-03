@@ -25,7 +25,7 @@
       "top_n_before_rerank": 30
     }
   },
-  "_tools_comment": "Which MCP tools `lynx serve` registers: core (5), standard (10, the default) or full (17). Every tool definition sits in the client's context on every turn, so smaller is cheaper. `include` / `exclude` adjust a profile by tool name; `lynx serve --profile` and the LYNX_TOOL_PROFILE variable override this block.",
+  "_tools_comment": "Which MCP tools `lynx serve` registers: core (8), standard (17, the default) or full (27). Every tool definition sits in the client's context on every turn, so smaller is cheaper. `include` / `exclude` adjust a profile by tool name; `lynx serve --profile` and the LYNX_TOOL_PROFILE variable override this block.",
   "tools": {
     "profile": "standard",
     "include": [],
@@ -83,10 +83,11 @@
       "git_integration": {
         "enabled": true
       },
-      "_language_comment": "What the code and its comments are written in, as ISO 639-1 codes (default English). Lynx tells the AI to write its search queries in the code's language, whatever language you write to it in.",
+      "_language_comment": "What the code, its comments and its commit messages are written in, as ISO 639-1 codes, several separated by commas (\"en,it\"); English by default. Lynx tells the AI to write its search queries in the code's language, whatever language you write to it in; the commits' language adds its words to the rule that tells a fix commit.",
       "language": {
         "code": "en",
-        "comments": "en"
+        "comments": "en",
+        "commits": "en"
       },
       "_graph_comment": "Code knowledge graph layer (call graph + import graph + inheritance graph + community detection). Enabled by default for new codebase sources to power graph_query, transitive impact, describe_symbol, and export_graph. Set enabled=false if you only need plain semantic search.",
       "graph": {
