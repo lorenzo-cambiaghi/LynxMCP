@@ -47,7 +47,7 @@
     {% endif %}
     {% for key, head in [("uses", "Uses"), ("used_by", "Used by")] %}{% if page[key] %}
     <div><h3 class="font-semibold text-slate-800 mb-1">{{ head }}</h3>
-      <ul class="space-y-0.5">{% for item in page[key] %}<li>{{ link(item[0]) }} <span class="text-slate-500">{{ item[1] }} references</span></li>{% endfor %}</ul></div>
+      <ul class="space-y-0.5">{% for item in page[key] %}<li>{{ link(item[0]) }} <span class="text-slate-500">{{ references(item[1]) }}</span></li>{% endfor %}</ul></div>
     {% endif %}{% endfor %}
     {% if page.tests %}
     <div><h3 class="font-semibold text-slate-800 mb-1">Tests that reach it</h3>

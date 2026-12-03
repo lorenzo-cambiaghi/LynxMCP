@@ -83,7 +83,8 @@ def test_the_export_writes_linked_pages(tmp_path):
     out = tmp_path / "wiki"
     assert wk.export(w, str(out)) == len(w.pages())
     cart = (out / "app" / "cart.py.md").read_text(encoding="utf-8")
-    assert cart.startswith("# app/cart.py") and "[`app/price.py`](price.py.md)" in cart
+    assert cart.startswith("# app/cart.py") and "[`app/price.py`](price.py.md) (2 references)" in cart
+    assert (wk.references(1), wk.references(2)) == ("1 reference", "2 references")
     index = (out / "index.md").read_text(encoding="utf-8")
     assert "[`app`](app/index.md)" in index
     for target in ("app/index.md", "app/price.py.md"):
@@ -103,6 +104,7 @@ def test_the_manager_page_and_the_command(tmp_path, capsys):
     client = TestClient(app)
     page = client.get("/wiki", params={"path": "app/cart.py"})
     assert page.status_code == 200 and 'data-kind="file"' in page.text and "checkout" in page.text
+    assert "2 references</span>" in page.text
     assert 'href="/wiki' in client.get("/wiki").text, "the menu leads to it"
     assert client.get("/wiki", params={"path": "nowhere"}).status_code == 404
     cfg = tmp_path / "config.json"

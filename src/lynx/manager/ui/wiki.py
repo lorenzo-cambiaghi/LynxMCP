@@ -82,9 +82,11 @@ def register(app) -> None:
                 raise HTTPException(status_code=404, detail=f"no folder or file {path!r} in {source}")
             except TimeoutError:
                 error = "The graph is being rebuilt; try again in a moment."
+        from ...wiki import references
         return app.state.templates.TemplateResponse(
             request, "wiki.html",
             {"graph_sources": names, "selected_source": source, "page": page, "error": error,
+             "references": references,
              "crumbs": _crumbs(page["path"]) if page else [],
              "manager_error": app.state.manager_error,
              "config_path": str(app.state.config_path) if app.state.config_path else None},

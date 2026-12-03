@@ -30,6 +30,11 @@ _PUBLIC_WORD = {"c_sharp": re.compile(r"\bpublic\b"), "java": re.compile(r"\bpub
                 "swift": re.compile(r"\b(public|open)\b"), "rust": re.compile(r"\bpub\b(?!\s*\()")}
 
 
+def references(n: int) -> str:
+    """`1 reference`, `2 references`: a page's count of the links between two files."""
+    return f"{n} reference" + ("" if n == 1 else "s")
+
+
 def is_public(lang: str, name: str, prefix: str, in_interface: bool = False) -> bool:
     """Whether a symbol is part of what a file offers, by its language's
     rule, read from what its signature says before its name (a parameter
@@ -311,7 +316,7 @@ def render(p: dict, link=None) -> str:
         out.append("")
     for key, head in (("uses", "Uses"), ("used_by", "Used by")):
         if p.get(key):
-            out += [f"## {head}", ""] + [f"- {ref(path)} ({n} references)" for path, n in p[key]] + [""]
+            out += [f"## {head}", ""] + [f"- {ref(path)} ({references(n)})" for path, n in p[key]] + [""]
     if p.get("tests"):
         out += ["## Tests that reach it", ""] + [f"- `{t['label']}` in {ref(t['file'])}" for t in p["tests"]] + [""]
     if h.get("hotspots"):
