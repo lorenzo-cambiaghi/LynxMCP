@@ -1,6 +1,15 @@
 # Changelog
 
-## Unreleased
+## 1.15.0 - 2026-12-03
+
+Upgrading from 1.14.0: the first start re-chunks the C and C++ files of
+each codebase source, and its Vue, Svelte and Astro components, in place
+and in the background; a source made by `lynx serve PATH` reads `.astro`
+files from now on. Nothing else is re-embedded. The code graph is
+rebuilt once, because its extractor changed. Run `lynx connect claude`
+again to get the file context hook. The default `standard` profile loads
+three more tools (`file_context`, `why` and `recipe`), so its `tools/list`
+grows from 11.9k to 14.0k characters, and `core` gains `file_context`.
 
 ### Added
 
