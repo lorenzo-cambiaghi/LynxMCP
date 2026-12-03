@@ -4,7 +4,8 @@ Secrets: cloud and service keys with a shape of their own (AWS, GitHub,
 GitLab, Slack, Google, Stripe, Anthropic, OpenAI, npm, Azure storage),
 private keys, credentials written into a URL, and a password, token or key
 assigned a literal that looks like one (long enough, varied enough, not a
-placeholder). A value is never printed: four characters and its length.
+placeholder). A value is never printed, not a character of it nor its
+length.
 
 A line that says `nosec`, `gitleaks:allow`, `lynx:allow` or `pragma:
 allowlist secret` is skipped, and counted. A baseline file holds the
@@ -25,6 +26,7 @@ JSON. A comment is not code.
 """
 from __future__ import annotations
 
+import functools
 import hashlib
 import json
 import math
@@ -132,11 +134,21 @@ _COMMENT = {"py": ("#",), "rb": ("#",), "cs": ("//", "/*", "*"), "js": ("//", "/
 
 
 def mask(value: str) -> str:
-    return f"{value[:4]}... ({len(value)} characters)"
+    """Nothing of the value: neither its first characters nor its length,
+    which together leave a short password a few characters to guess."""
+    return "****"
 
 
+# A fingerprint goes where anyone may read it (a committed baseline, SARIF,
+# a GitLab report), so a short password must not be found back from it by
+# hashing guesses: a slow hash, salted by the rule.
+_FINGERPRINT_ROUNDS = 50_000
+
+
+@functools.lru_cache(maxsize=4096)
 def fingerprint(rule: str, value: str) -> str:
-    return hashlib.sha256(f"{rule}\0{value}".encode("utf-8")).hexdigest()[:16]
+    return hashlib.pbkdf2_hmac("sha256", value.encode("utf-8"), f"lynx-secret/{rule}".encode("utf-8"),
+                               _FINGERPRINT_ROUNDS).hex()[:16]
 
 
 def _entropy(s: str) -> float:

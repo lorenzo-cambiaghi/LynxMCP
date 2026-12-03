@@ -287,5 +287,7 @@ def test_without_a_common_commit_the_findings_stay_unjudged_and_the_comment_is_f
     marker = text.splitlines()[0]
     assert marker.startswith("<!--") and "shallow" in text
     action = (REPO / "action.yml").read_text(encoding="utf-8")
-    assert f'select((.body // "") | startswith("{marker}"))' in action, \
+    assert f'((.body // "") | startswith("{marker}"))' in action, \
         "the action edits the comment the summary marks, no other, and a comment with no body stops nothing"
+    assert 'select(.user.login == "github-actions[bot]" and ((.body' in action, \
+        "a comment a user wrote with the marker is not the action's to edit"

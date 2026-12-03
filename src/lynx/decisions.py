@@ -322,6 +322,7 @@ def assess(decisions: list, root: str, *, history=None, now: Optional[float] = N
     gone), needs review (the code it governs changed in REVIEW_COMMITS
     commits or more since its date), in force."""
     now = now or time.time()
+    index = None  # the history's commits per file, read once for all of them
     for d in decisions:
         d.missing = []
         if d.kind == "file":
@@ -338,18 +339,19 @@ def assess(decisions: list, root: str, *, history=None, now: Optional[float] = N
         else:
             d.state = "in force"
             if history is not None and d.kind == "file" and d.date:
-                d.commits_since = _commits_since(history, d, root)
+                if index is None:
+                    index = history.commit_index(days=1)
+                d.commits_since = _commits_since(index, d)
                 if d.commits_since >= REVIEW_COMMITS:
                     d.state = "needs review"
     return decisions
 
 
-def _commits_since(history, d: Decision, root: str) -> int:
+def _commits_since(index: dict, d: Decision) -> int:
     try:
         since = time.mktime(time.strptime(d.date, "%Y-%m-%d"))
     except (TypeError, ValueError):
         return 0
-    index = history.commit_index(days=1)
     commits = index["commits"]
     ids = set()
     for path, cids in index["files"].items():

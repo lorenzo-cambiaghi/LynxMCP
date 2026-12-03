@@ -1512,11 +1512,37 @@ class CodebaseBackend(SourceBackend):
         return doc_drift_of(self.source_config, target=target, limit=limit, include_possible=include_possible,
                             vendor=self.vendor_index())
 
-    def vendor_index(self):
+    # The hook looks at the docs sources' dumps again at most this often: a
+    # dump of thousands of pages costs a glob and a stat of each.
+    _VENDOR_TTL = 60.0
+
+    def vendor_index(self, wait: bool = True):
         """The docs of the webdoc and PDF sources kept beside this one, as an
-        index of the APIs they describe (lynx/vendor_docs.py)."""
+        index of the APIs they describe (lynx/vendor_docs.py). With `wait`
+        false (the file context hook), what was read last, None the first
+        time, while a thread reads it again."""
         from ..vendor_docs import dump_dirs, index_for
-        return index_for(dump_dirs(Path(self.storage_dir).parent))
+        cache = self.__dict__.setdefault("_vendor", {"at": 0.0, "index": None})
+
+        def read():
+            try:
+                cache["index"] = index_for(dump_dirs(Path(self.storage_dir).parent))
+            finally:
+                cache["at"] = time.time()
+            return cache["index"]
+
+        if wait:
+            return read()
+
+        def quietly():
+            try:
+                read()
+            except Exception as e:
+                print(f"[context] {self.name}: no vendor docs ({e})", file=sys.stderr)
+
+        if time.time() - cache["at"] >= self._VENDOR_TTL:
+            self._read_in_background("vendor-docs", quietly)
+        return cache["index"]
 
     def history_index(self, days: int = 180) -> dict:
         """Commits per file and their authors, for the map's overlays."""
@@ -1683,7 +1709,7 @@ class CodebaseBackend(SourceBackend):
         if uses:
             facts["engine_uses"] = uses
         try:
-            vendor = self.vendor_index()
+            vendor = self.vendor_index(wait=False)
             if vendor:
                 from ..vendor_docs import links
                 facts["vendor_docs"] = links(Path(abs_path).read_text(encoding="utf-8", errors="replace"), vendor)
@@ -1691,7 +1717,7 @@ class CodebaseBackend(SourceBackend):
             print(f"[context] {self.name}: no vendor docs ({e})", file=sys.stderr)
         try:
             from ..decisions import for_file, line_for
-            facts["decisions"] = [line_for(d) for d in for_file(self.decisions(), rel)][:3]
+            facts["decisions"] = [line_for(d) for d in for_file(self.decisions(wait=False), rel)][:3]
         except Exception as e:
             print(f"[context] {self.name}: no decisions ({e})", file=sys.stderr)
         if self._git_enabled():
@@ -1778,10 +1804,16 @@ class CodebaseBackend(SourceBackend):
     # files and one `git grep`, but the hook asks on every first read.
     _DECISIONS_TTL = 30.0
 
-    def decisions(self) -> list:
-        """The decisions the source records, with their state."""
+    def decisions(self, wait: bool = True) -> list:
+        """The decisions the source records, with their state. With `wait`
+        false (the file context hook), what was read last, empty the first
+        time, while a thread reads them again: the hook never waits for a
+        `git grep` of the whole repository."""
         cache = self.__dict__.setdefault("_decisions", {"at": 0.0, "list": None})
-        if cache["list"] is None or time.time() - cache["at"] > self._DECISIONS_TTL:
+        if cache["list"] is not None and time.time() - cache["at"] <= self._DECISIONS_TTL:
+            return cache["list"]
+
+        def read():
             from ..decisions import assess, read_decisions
             root = self.source_config["path"]
             history = self._git_history() if self._git_enabled() else None
@@ -1789,7 +1821,29 @@ class CodebaseBackend(SourceBackend):
                 history = None  # no first read of a long history here: the hook asks
             cache["list"] = assess(read_decisions(root), root, history=history)
             cache["at"] = time.time()
-        return cache["list"]
+            return cache["list"]
+
+        if wait:
+            return read()
+
+        def quietly():
+            try:
+                read()
+            except Exception as e:
+                print(f"[context] {self.name}: no decisions ({e})", file=sys.stderr)
+                cache["list"], cache["at"] = cache["list"] or [], time.time()
+
+        self._read_in_background("decisions", quietly)
+        return cache["list"] or []
+
+    def _read_in_background(self, key: str, read) -> None:
+        """`read` in a thread of its own, unless the one for `key` still runs."""
+        jobs = self.__dict__.setdefault("_background_reads", {})
+        with self.__dict__.setdefault("_background_lock", threading.Lock()):
+            job = jobs.get(key)
+            if job is None or not job.is_alive():
+                job = jobs[key] = threading.Thread(target=read, daemon=True, name=f"lynx-{key}-{self.name}")
+                job.start()
 
     def why(self, target: str = "") -> dict:
         """The decisions about a file, folder, symbol or words, or the state

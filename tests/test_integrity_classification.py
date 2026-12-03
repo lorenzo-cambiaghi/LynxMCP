@@ -233,6 +233,41 @@ def test_reset_refuses_store_held_by_other_process(tmp_path, monkeypatch):
     assert not storage.exists()
 
 
+def test_a_reset_keeps_what_the_user_put_in_the_folder(tmp_path, monkeypatch):
+    # The verdicts on findings and the coverage and profiles imported are not
+    # derived from the files: no rebuild gives them back.
+    from lynx import source_manager as sm_mod
+
+    storage = tmp_path / "framework"
+    storage.mkdir()
+    for name, text in (("chroma.sqlite3", "corrupt"), ("nodes.json", "{}"), ("findings.sqlite", "verdicts"),
+                       ("coverage.json", "imported"), ("runtime.json", "profiles")):
+        (storage / name).write_text(text)
+    mgr = object.__new__(sm_mod.SourceManager)
+    mgr.config = SimpleNamespace(storage_path=str(tmp_path),
+                                 sources={"framework": {"type": "codebase", "path": "x"}})
+    mgr.backends = {}
+    mgr.broken = {"framework": {"health": "corrupt"}}
+    monkeypatch.setattr(integrity, "_store_usage", lambda p: "free")
+    assert mgr.reset_source("framework", rebuild=False)["health"] == "reset"
+    assert sorted(p.name for p in storage.iterdir()) == ["coverage.json", "findings.sqlite", "runtime.json"]
+    assert (storage / "findings.sqlite").read_text() == "verdicts"
+    assert [p.name for p in tmp_path.iterdir()] == ["framework"], "nothing left aside"
+
+    # A wipe that fails half way still puts them back.
+    (storage / "chroma.sqlite3").write_text("held")
+
+    def half(path):
+        (path / "chroma.sqlite3").unlink()
+        raise PermissionError("held open")
+
+    monkeypatch.setattr(sm_mod.SourceManager, "_rmtree_with_retry", staticmethod(half))
+    with pytest.raises(PermissionError):
+        mgr.reset_source("framework", rebuild=False)
+    assert (storage / "findings.sqlite").read_text() == "verdicts" and (storage / "coverage.json").exists()
+    assert [p.name for p in tmp_path.iterdir()] == ["framework"]
+
+
 def test_probe_child_self_destructs_when_orphaned():
     # Orphan insurance: a probe child whose parent died must hard-exit on its
     # own once its lifetime is over, instead of lingering forever holding the

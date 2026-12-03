@@ -101,7 +101,8 @@ jobs:
               owner: context.repo.owner, repo: context.repo.repo,
               issue_number: context.issue.number, per_page: 100,
             });
-            const existing = comments.find(c => c.body.includes(marker));
+            // The workflow's own comment: a user's comment holding the marker is not ours to edit.
+            const existing = comments.find(c => c.user?.login === 'github-actions[bot]' && (c.body || '').includes(marker));
             const args = { owner: context.repo.owner, repo: context.repo.repo, body };
             if (existing) {
               await github.rest.issues.updateComment({ ...args, comment_id: existing.id });

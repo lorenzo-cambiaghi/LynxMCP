@@ -254,7 +254,9 @@ class SourceManager:
 
         Works whether the source is currently healthy or registered broken.
         The vector index holds only derived embeddings, so wiping it is safe;
-        a rebuild re-reads the files on disk. Returns the fresh status() dict
+        a rebuild re-reads the files on disk. What the user put in the folder
+        (USER_FILES: verdicts on findings, imported coverage and profiles)
+        stays. Returns the fresh status() dict
         (or a minimal dict when rebuild=False).
 
         Two paths, because a LIVE Chroma client keeps the HNSW segment files
@@ -317,7 +319,7 @@ class SourceManager:
         self.broken.pop(name, None)
 
         if storage_dir.exists():
-            self._rmtree_with_retry(storage_dir)
+            self._wipe_keeping_user_files(storage_dir)
 
         if not rebuild:
             return {"name": name, "type": src_cfg["type"], "health": "reset"}
@@ -334,6 +336,31 @@ class SourceManager:
         status = backend.status()
         status.setdefault("health", "ok")
         return status
+
+    # What a wipe keeps: what the user put in the folder and no rebuild gives
+    # back, the verdicts and notes on findings and the coverage and profiles
+    # imported. Everything else there is derived from the source's files.
+    USER_FILES = ("findings.sqlite", "findings.sqlite-wal", "findings.sqlite-shm", "coverage.json",
+                  "runtime.json")
+
+    @classmethod
+    def _wipe_keeping_user_files(cls, storage_dir: Path) -> None:
+        import os
+        keep = [storage_dir / n for n in cls.USER_FILES if (storage_dir / n).is_file()]
+        aside = storage_dir.with_name(f"{storage_dir.name}.kept-{os.getpid()}")
+        if keep:
+            aside.mkdir(exist_ok=True)
+            for f in keep:
+                os.replace(f, aside / f.name)
+        try:
+            cls._rmtree_with_retry(storage_dir)
+        finally:
+            # Back in place even when the wipe failed half way.
+            if keep:
+                storage_dir.mkdir(parents=True, exist_ok=True)
+                for f in aside.iterdir():
+                    os.replace(f, storage_dir / f.name)
+                aside.rmdir()
 
     @staticmethod
     def _rmtree_with_retry(path: Path, attempts: int = 5) -> None:

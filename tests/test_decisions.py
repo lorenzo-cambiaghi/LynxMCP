@@ -135,9 +135,10 @@ class _History:
     per commit (time, author, fix, files)."""
 
     def __init__(self, files: dict, times: dict):
-        self.files, self.times = files, times
+        self.files, self.times, self.reads = files, times, 0
 
     def commit_index(self, days=180, now=None):
+        self.reads += 1
         return {"files": self.files, "commits": {c: (t, "a", 0, 1) for c, t in self.times.items()}}
 
 
@@ -162,6 +163,7 @@ def test_the_state_of_each_decision(tmp_path):
     assess(records, str(tmp_path), history=history)
     assert [d.state for d in records] == ["retired", "background", "background", "stale", "needs review", "in force"]
     assert records[3].missing == ["src/gone.py"] and records[4].commits_since == 12
+    assert history.reads == 1, "the history is read once for all the decisions, not once for each"
 
 
 def test_the_decisions_of_a_file_pinned_first():
@@ -346,3 +348,30 @@ def test_the_backend_never_reads_a_long_history_for_the_hook(tmp_path):
     assert [d.id for d in b.decisions()] == ["0001"]
     assert not b._git_history().is_ready(), "no history was read to assess them"
     assert [d["id"] for d in b.why("src/lynx/history.py")["decisions"]] == ["0001"]
+
+
+def test_the_hook_never_waits_for_the_decisions_or_the_vendor_docs(tmp_path, monkeypatch):
+    """A `git grep` of a large repository, or a glob of a dump of thousands
+    of pages, is done in a thread: the hook gets what was read last."""
+    import threading
+    import time
+    from lynx import vendor_docs
+    from lynx.sources.codebase import CodebaseBackend
+    gate = threading.Event()
+    real_read, real_index = dec.read_decisions, vendor_docs.index_for
+    monkeypatch.setattr(dec, "read_decisions", lambda root: (gate.wait(30), real_read(root))[1])
+    monkeypatch.setattr(vendor_docs, "index_for", lambda dirs: (gate.wait(30), real_index(dirs))[1])
+    root = tmp_path / "repo"
+    (root / "docs" / "decisions").mkdir(parents=True)
+    (root / "docs" / "decisions" / "0001-index-next-to-source.md").write_text(PLAIN, encoding="utf-8")
+    b = CodebaseBackend.__new__(CodebaseBackend)
+    b.name, b.storage_dir = "demo", tmp_path / "store"
+    b.source_config = {"path": str(root)}
+    t = time.perf_counter()
+    assert b.decisions(wait=False) == [] and b.vendor_index(wait=False) is None
+    assert time.perf_counter() - t < 5, "the hook waited for a read"
+    gate.set()
+    for job in b._background_reads.values():
+        job.join(30)
+    assert [d.id for d in b.decisions(wait=False)] == ["0001"]
+    assert b.vendor_index(wait=False) is not None

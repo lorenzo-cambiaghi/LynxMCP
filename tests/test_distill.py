@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -156,7 +157,40 @@ def test_run_keeps_the_exit_code_and_the_whole_output(tmp_path, capsys):
     assert report.splitlines()[0].startswith("kind") and "generic        2" in report
 
 
-def test_the_hook_rewrites_only_simple_commands_it_reads():
+def test_a_cp1252_pipe_gets_the_output_with_what_it_cannot_encode_replaced(tmp_path, monkeypatch):
+    import io
+    raw = io.BytesIO()
+    monkeypatch.setattr(sys, "stdout", io.TextIOWrapper(raw, encoding="cp1252", errors="strict"))
+    script = tmp_path / "tick.py"
+    script.write_text("import sys\nsys.stdout.buffer.write('\\u2713 ok \\U0001F41B\\n'.encode('utf-8'))\n"
+                      "sys.stdout.buffer.write(b'\\x81 not utf-8\\n')\nsys.exit(4)\n", encoding="utf-8")
+    assert d.run([sys.executable, str(script)], folder=tmp_path / "store") == 4, "the command's exit code"
+    sys.stdout.flush()
+    assert b"ok" in raw.getvalue() and b"not utf-8" in raw.getvalue()
+
+
+def test_the_hook_leaves_what_could_publish_install_or_run_any_package(monkeypatch):
+    monkeypatch.setattr(d.shutil, "which", lambda name: "/usr/bin/lynx")
+    for c in ("npm test", "npm run test:unit", "yarn build", "pnpm run lint", "cargo test", "cargo clippy",
+              "dotnet build", "dotnet test", "go test ./...", "python -m pytest -q", "git diff HEAD~1",
+              "git status"):
+        assert d.hook_rewrite(c) == f"lynx distill -- {c}", c
+    for c in ("npm publish", "npx some-package", "npx build", "pnpm dlx test", "npm run deploy", "npm install", "pnpm dlx x", "yarn",
+              "cargo install ripgrep", "cargo publish", "cargo run", "dotnet publish", "dotnet nuget push x",
+              "python evil.py pytest", "git diff --output=x.txt", "git log --ext-diff -p"):
+        assert d.hook_rewrite(c) is None, c
+
+
+def test_the_hook_calls_this_lynx_when_lynx_is_not_on_the_path(monkeypatch):
+    monkeypatch.setattr(d.shutil, "which", lambda name: None)
+    got = d.hook_rewrite("pytest -q")
+    assert got.endswith(" -m lynx distill -- pytest -q") and Path(sys.executable).as_posix() in got
+    monkeypatch.setattr(d.shutil, "which", lambda name: "/opt/bin/lynx")
+    assert d.hook_rewrite("pytest -q") == "lynx distill -- pytest -q"
+
+
+def test_the_hook_rewrites_only_simple_commands_it_reads(monkeypatch):
+    monkeypatch.setattr(d.shutil, "which", lambda name: "/usr/bin/lynx")
     assert d.hook_rewrite("pytest -q tests") == "lynx distill -- pytest -q tests"
     assert d.hook_rewrite("git log -5", lynx="C:/u/lynx.exe") == "C:/u/lynx.exe distill -- git log -5"
     for c in ("pytest | tail -5", "cd x && pytest", "pytest > out.txt", "git log $(x)", "echo hi", "ls -la",

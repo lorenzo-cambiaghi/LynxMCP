@@ -334,9 +334,21 @@ def ledger(kind: str, argv: Sequence[str], chars_in: int, chars_out: int, code: 
                              "in": chars_in, "out": chars_out, "exit": code}) + "\n")
 
 
+def _printable_stdout() -> None:
+    """A pipe on Windows writes in the code page (cp1252), which has no `✓`,
+    no emoji and no `�` of a byte the command's output could not decode: such
+    a character is replaced, instead of a traceback and the command's exit
+    code lost."""
+    try:
+        sys.stdout.reconfigure(errors="replace")
+    except (AttributeError, ValueError):
+        pass
+
+
 def run(argv: Sequence[str], folder: Optional[Path] = None) -> int:
     """Run `argv`, print its distilled output and where the rest is, and
     return its exit code."""
+    _printable_stdout()
     if not argv:
         print("usage: lynx distill -- <command> [args...]", file=sys.stderr)
         return 2
@@ -362,6 +374,7 @@ def run(argv: Sequence[str], folder: Optional[Path] = None) -> int:
 
 
 def expand(ref: str, *, lines: str = "", grep: str = "", folder: Optional[Path] = None) -> int:
+    _printable_stdout()
     path = (folder or store_dir()) / f"{ref}.log"
     if not path.exists():
         print(f"lynx expand: no output saved as {ref!r} (kept {KEEP_DAYS} days)", file=sys.stderr)
@@ -413,9 +426,51 @@ def saved(folder: Optional[Path] = None) -> str:
 _SIMPLE = re.compile(r"^[^|&;<>`$()\n]*$")
 
 
-def hook_rewrite(command: str, lynx: str = "lynx") -> Optional[str]:
+_RUN_SCRIPTS = re.compile(r"(test|build|lint|check|typecheck)\b")
+
+
+def _hook_safe(argv: Sequence[str]) -> bool:
+    """A test, a build or a read of git: what the hook may rewrite. Every
+    rewritten command runs under the one permission `Bash(lynx distill:*)`,
+    so a command that publishes, installs or runs any package (`npm
+    publish`, `npx`, `cargo install`) is left as it is, to its own
+    permission and its own deny rules."""
+    words = [os.path.basename(a).lower().removesuffix(".exe").removesuffix(".cmd") for a in argv]
+    w0, rest = words[0], words[1:]
+    sub = rest[0] if rest else ""
+    kind = kind_of(argv)
+    if kind == "pytest":
+        return w0 in ("pytest", "py.test") or rest[:2] == ["-m", "pytest"]
+    if kind == "go":
+        return True
+    if kind.startswith("git_"):
+        return not any(a.startswith(("--output", "--ext-diff", "-o")) for a in argv[2:])
+    if kind == "dotnet":
+        return w0 == "msbuild" or sub in ("build", "test")
+    if kind == "cargo":
+        return sub in ("build", "test", "check", "clippy", "bench")
+    if kind == "npm":
+        if w0 == "npx" or sub in ("dlx", "exec", "x"):
+            return False
+        if sub in ("test", "t", "build", "lint"):
+            return True
+        return sub in ("run", "run-script") and len(rest) > 1 and bool(_RUN_SCRIPTS.match(rest[1]))
+    return False
+
+
+def lynx_command() -> str:
+    """How a rewritten command calls this Lynx: `lynx` when it is on PATH,
+    which is what `Bash(lynx distill:*)` allows, else this interpreter with
+    `-m lynx` (a command that rule does not match, so it is asked)."""
+    if shutil.which("lynx"):
+        return "lynx"
+    return f"{shlex.quote(Path(sys.executable).as_posix())} -m lynx"
+
+
+def hook_rewrite(command: str, lynx: Optional[str] = None) -> Optional[str]:
     """The command run through `lynx distill`, or None when it is not a
-    simple command of a kind distill reads (anything else runs as it is)."""
+    simple test, build or git read distill reads (anything else runs as it
+    is)."""
     c = (command or "").strip()
     if not c or not _SIMPLE.match(c):
         return None
@@ -426,12 +481,12 @@ def hook_rewrite(command: str, lynx: str = "lynx") -> Optional[str]:
     # An assignment first (`LANG=C pytest`) is no kind distill reads either.
     if not argv or os.path.basename(argv[0]).lower().startswith("lynx"):
         return None
-    if kind_of(argv) == "generic":
+    if kind_of(argv) == "generic" or not _hook_safe(argv):
         return None
-    return f"{lynx} distill -- {c}"
+    return f"{lynx or lynx_command()} distill -- {c}"
 
 
-def hook(stdin_text: str, lynx: str = "lynx") -> str:
+def hook(stdin_text: str, lynx: Optional[str] = None) -> str:
     """Claude Code's PreToolUse hook on Bash (type command): the hook input
     on stdin, the hook JSON out. The command it rewrites needs a permission
     of its own (`Bash(lynx distill:*)`), and auto mode refuses a command a

@@ -1414,13 +1414,15 @@ folders. A secret is a key with a shape of its own (AWS, GitHub, GitLab,
 Slack, Google, Stripe, Anthropic, OpenAI, npm, Azure storage), a private
 key, credentials written into a URL, or a password, token or key assigned
 a literal that is long and varied enough and no placeholder (`changeme`,
-`${VAR}`, a name like `settings.SECRET`). Its value is never printed: the
-first four characters and the length.
+`${VAR}`, a name like `settings.SECRET`). Its value is never printed, not
+a character of it nor its length.
 
 A line that says `nosec`, `gitleaks:allow`, `lynx:allow` or `pragma:
 allowlist secret` is skipped and counted. The baseline holds fingerprints
 of a rule and a value, not of a place, so moving a file keeps a known
-secret known. With `--history`, a secret no longer in the tree is listed
+secret known. A fingerprint is a slow hash (PBKDF2), so the baseline, the
+SARIF and the GitLab report can be read by anyone without a short password
+being found back from them. With `--history`, a secret no longer in the tree is listed
 on its own: it was pushed, and the fix is to rotate it.
 
 The exit code is 0 when no secret outside the baseline is found, 1 when
@@ -1667,10 +1669,15 @@ that distilling would shorten by less than a fifth is printed as it is.
 `lynx brief` writes a line telling the agent to run tests, builds and git
 history this way. `lynx connect claude --distill` goes further: a
 PreToolUse hook on Bash rewrites each simple command of those kinds (no
-pipe, `&&`, redirection or `$`) to run through `lynx distill`. Claude Code
-checks permissions on the rewritten command, so allow `Bash(lynx distill:*)`,
-and auto mode refuses a command a hook changed after it was reviewed: leave
-the hook out there and rely on the brief.
+pipe, `&&`, redirection or `$`) to run through `lynx distill`: tests,
+builds and reads of git only. `npm publish`, `npx`, `npm install`, `cargo
+install`, `cargo run` and `dotnet publish` stay as they are, so they keep
+their own permissions and deny rules. Claude Code checks permissions on
+the rewritten command, so allow `Bash(lynx distill:*)`. When `lynx` is not
+on the PATH the command calls Python with `-m lynx`, which that rule does
+not match, and each one is asked. Auto mode refuses a command a hook
+changed after it was reviewed: leave the hook out there and rely on the
+brief.
 
 #### The read guard
 

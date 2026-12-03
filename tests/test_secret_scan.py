@@ -40,8 +40,23 @@ def test_each_shape_is_found_and_its_value_never_shown():
                              "password_assignment", "private_key", "slack_token", "stripe_key", "url_credentials"]
     shown = json.dumps(found)
     for value in (AWS, GH, SLACK, GOOGLE, STRIPE, ANTHROPIC, PASSWORD):
-        assert value not in shown, "a value is masked: four characters and its length"
+        assert value not in shown, "a value is masked"
     assert allowed == 0
+    masks = {s["masked"] for s in found}
+    assert len(masks) == 1 and PASSWORD[:3] not in masks.pop(), \
+        "the mask tells nothing of the value: not its first characters, not its length"
+
+
+def test_a_fingerprint_cannot_be_checked_against_guesses_with_a_fast_hash():
+    import hashlib
+    value = "pw8chars"
+    print_ = ss.fingerprint("password_assignment", value)
+    assert print_ == ss.fingerprint("password_assignment", value), "the same secret, the same fingerprint"
+    assert print_ != ss.fingerprint("url_credentials", value), "salted by the rule"
+    fast = {hashlib.sha256(f"password_assignment\0{value}".encode()).hexdigest()[:16],
+            hashlib.sha256(value.encode()).hexdigest()[:16], hashlib.sha1(value.encode()).hexdigest()[:16]}
+    assert print_ not in fast, "a committed baseline or a SARIF report would give a short password away"
+    assert ss._FINGERPRINT_ROUNDS >= 10_000
 
 
 def test_placeholders_names_and_allow_comments_are_not_secrets():

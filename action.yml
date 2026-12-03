@@ -113,10 +113,11 @@ runs:
         PR: ${{ github.event.pull_request.number }}
         SUMMARY: ${{ steps.lynx.outputs.summary }}
       run: |
-        # Lynx's own comment, found by the marker its summary starts with: a
-        # later run edits it, and no other comment is ever touched.
+        # Lynx's own comment, found by the marker its summary starts with and
+        # written by the job's token: a later run edits it, and no other
+        # comment is ever touched, not one a user planted with the marker.
         id=$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$PR/comments" \
-          --jq '.[] | select((.body // "") | startswith("<!-- lynx-ci -->")) | .id' | tail -n 1)
+          --jq '.[] | select(.user.login == "github-actions[bot]" and ((.body // "") | startswith("<!-- lynx-ci -->"))) | .id' | tail -n 1)
         if [ -n "$id" ]; then
           gh api --method PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$id" -F "body=@$SUMMARY" > /dev/null
         else
