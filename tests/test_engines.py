@@ -92,7 +92,34 @@ def test_unity_scenes_prefabs_and_assets_name_the_scripts_they_attach(tmp_path):
     assert idx["assets_read"] == 4
 
 
-GODOT_SCENE = """[gd_scene load_steps=3 format=3 uid="uid://abc"]
+def test_the_index_does_not_follow_the_order_a_folder_is_listed_in(tmp_path, monkeypatch):
+    """Windows lists a folder by name, Linux in no order: the same project
+    gives the same index either way."""
+    import os
+    _write(tmp_path, {
+        "Assets/Scripts/Player.cs": "public class Player : MonoBehaviour { }\n",
+        "Assets/Scripts/Player.cs.meta": _meta(GUID_PLAYER),
+        "Assets/Scenes/Main.unity": SCENE,
+        "Assets/Prefabs/Hero.prefab": SCENE.replace("m_Name: Player", "m_Name: Hero"),
+        "Assets/Prefabs/Boss.prefab": SCENE.replace("m_Name: Player", "m_Name: Boss"),
+    })
+
+    def backwards(top):
+        names = os.listdir(top)
+        dirs = sorted((n for n in names if os.path.isdir(os.path.join(top, n))), reverse=True)
+        files = sorted((n for n in names if not os.path.isdir(os.path.join(top, n))), reverse=True)
+        yield top, dirs, files
+        for d in dirs:  # the caller's pruning of `dirs` holds, as in os.walk
+            yield from backwards(os.path.join(top, d))
+
+    by_name = engines.engine_index(str(tmp_path))
+    monkeypatch.setattr(engines.os, "walk", backwards)
+    assert engines.engine_index(str(tmp_path)) == by_name
+    assert [scene for scene, _ in by_name["scripts"]["Assets/Scripts/Player.cs"]] == [
+        "Assets/Prefabs/Boss.prefab", "Assets/Prefabs/Hero.prefab", "Assets/Scenes/Main.unity"]
+
+
+GODOT_SCENE ="""[gd_scene load_steps=3 format=3 uid="uid://abc"]
 
 [ext_resource type="Script" path="res://scripts/player.gd" id="1_pl"]
 [ext_resource type="Script" path="res://scripts/Hud.cs" id="2_hud"]

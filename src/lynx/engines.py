@@ -86,10 +86,12 @@ def _walk(root: str, suffixes: tuple, ignored: Iterable[str] = ()) -> list:
     ignored = tuple(f.strip("/") for f in ignored if f.strip("/"))
     for dirpath, dirs, files in os.walk(root):
         rel_dir = _rel(dirpath, root) or ""
-        dirs[:] = [d for d in dirs if not d.startswith(".") and d not in ("Library", "Temp", "Logs", "obj", "bin",
-                                                                           "node_modules", ".godot", ".import")
-                   and not any(f"/{frag}/" in f"/{rel_dir}/{d}/" for frag in ignored)]
-        for name in files:
+        # In name order: Windows lists a folder that way, Linux in no order,
+        # and the scenes of a script come out in the order they are read.
+        dirs[:] = sorted(d for d in dirs if not d.startswith(".") and d not in ("Library", "Temp", "Logs", "obj", "bin",
+                                                                                 "node_modules", ".godot", ".import")
+                         and not any(f"/{frag}/" in f"/{rel_dir}/{d}/" for frag in ignored))
+        for name in sorted(files):
             if name.lower().endswith(suffixes):
                 out.append(os.path.join(dirpath, name))
     return out

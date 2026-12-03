@@ -136,18 +136,18 @@ def _run_action_checks(work: Path, tmp: Path, env: dict) -> list:
     records its arguments: the arguments it got."""
     spec = yaml.safe_load((REPO / "action.yml").read_text(encoding="utf-8"))
     script = next(s["run"] for s in spec["runs"]["steps"] if s.get("id") == "lynx")
-    stub = tmp / "bin"
-    stub.mkdir(exist_ok=True)
-    (stub / "lynx").write_text('#!/bin/bash\nprintf "%s\\n" "$@" > "$RUNNER_TEMP/lynx-args"\necho "{}"\n',
-                               encoding="utf-8", newline="\n")
+    # A shell function, not a file on PATH: a function comes before any
+    # `lynx` installed on the machine, and needs no executable bit (on Linux
+    # bash skipped a stub file without one and ran the real Lynx).
+    stub = 'lynx() { printf "%s\\n" "$@" > "$RUNNER_TEMP/lynx-args"; echo "{}"; }\n'
     runner = tmp / "runner"
     runner.mkdir(exist_ok=True)
+    (runner / "lynx-args").unlink(missing_ok=True)
     full = {**os.environ, "GITHUB_EVENT_NAME": "", "LYNX_PR_BASE": "", "LYNX_BEFORE": "", "LYNX_FAIL_ON": "",
             "LYNX_COVERAGE": "", "LYNX_MIN_COVERAGE": "", "RUNNER_TEMP": str(runner),
-            "GITHUB_OUTPUT": str(tmp / "out.txt"), "GITHUB_STEP_SUMMARY": str(tmp / "summary.md"),
-            "PATH": str(stub) + os.pathsep + os.environ.get("PATH", ""), **env}
-    r = subprocess.run([_bash(), "--noprofile", "--norc", "-eo", "pipefail"], input=script, cwd=work, env=full,
-                       capture_output=True, text=True)
+            "GITHUB_OUTPUT": str(tmp / "out.txt"), "GITHUB_STEP_SUMMARY": str(tmp / "summary.md"), **env}
+    r = subprocess.run([_bash(), "--noprofile", "--norc", "-eo", "pipefail"], input=stub + script, cwd=work,
+                       env=full, capture_output=True, text=True)
     assert r.returncode == 0, r.stderr
     return (runner / "lynx-args").read_text(encoding="utf-8").split()
 
