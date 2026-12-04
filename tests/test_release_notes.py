@@ -56,11 +56,18 @@ def test_release_workflow_and_installers_support_upgrades():
     assert "body_path: release-body.md" in workflow
     assert r"installer\windows\VERSION" in workflow
 
+    # The bundled version exactly: `uv tool upgrade` exits 0 when PyPI has
+    # nothing newer, and the stamp would then name a version not installed.
     bat = (REPO / "installer" / "windows" / "bootstrap.bat").read_text(encoding="utf-8")
     assert ".installer_version" in bat
-    assert 'tool upgrade "%LYNX_PKG%"' in bat
+    assert 'set "LYNX_SPEC=%LYNX_PKG%==!BUNDLED_VERSION!"' in bat
+    assert 'tool install --force "!LYNX_SPEC!"' in bat
+    assert "tool upgrade" not in bat
+    assert "Get-Process" in bat, "Windows does not replace files a running Lynx holds open"
 
     sh = (REPO / "installer" / "macos" / "bootstrap.sh").read_text(encoding="utf-8")
     assert ".installer_version" in sh
-    assert 'tool upgrade "$LYNX_PKG"' in sh
+    assert 'LYNX_SPEC="$LYNX_PKG==$BUNDLED_VERSION"' in sh
+    assert 'tool install --force "$LYNX_SPEC"' in sh
+    assert "tool upgrade" not in sh
     assert r"\b" not in sh, "macOS BSD grep does not treat \\b as a word boundary"
