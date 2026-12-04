@@ -61,6 +61,15 @@ if exist "%STAMP_FILE%" (
     set /p INSTALLED_VERSION=<"%STAMP_FILE%"
 )
 
+REM The exact version this installer brings, so the stamp says what is
+REM installed: an upgrade that finds nothing newer on PyPI exits 0 as well.
+REM A build with no release tag says 0.0.0-dev, which PyPI does not have.
+set "LYNX_SPEC=%LYNX_PKG%"
+if defined BUNDLED_VERSION (
+    echo !BUNDLED_VERSION!| findstr /r /x "[0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*" >nul
+    if not errorlevel 1 set "LYNX_SPEC=%LYNX_PKG%==!BUNDLED_VERSION!"
+)
+
 REM --- first run: install lynx via uv (downloads ~1 GB once) ---------------
 set "NEED_INSTALL=0"
 if not exist "%LYNX_BIN%" set "NEED_INSTALL=1"
@@ -71,30 +80,50 @@ if "!NEED_INSTALL!"=="1" (
     echo [Lynx] First launch -- setting up. This downloads ~1 GB once and can
     echo        take several minutes. Subsequent launches are instant.
     echo.
-    "%UV_BIN%" tool install --force "%LYNX_PKG%"
-    if errorlevel 1 (
+    set "SETUP_OK=0"
+    "%UV_BIN%" tool install --force "!LYNX_SPEC!"
+    if not errorlevel 1 (
+        set "SETUP_OK=1"
+        if defined BUNDLED_VERSION (
+            >"%STAMP_FILE%" echo !BUNDLED_VERSION!
+        )
+    ) else if defined BUNDLED_VERSION (
+        REM Not on PyPI's mirrors yet: the latest will do, unstamped, and the
+        REM next launch tries this version again.
+        echo [Lynx] v!BUNDLED_VERSION! is not available yet; installing the latest release.
+        "%UV_BIN%" tool install --force "%LYNX_PKG%"
+        if not errorlevel 1 set "SETUP_OK=1"
+    )
+    if "!SETUP_OK!"=="0" (
         echo.
         echo X  Setup failed. Check your internet connection and try again.
         pause >nul
         exit /b 1
     )
-    if defined BUNDLED_VERSION (
-        >"%STAMP_FILE%" echo !BUNDLED_VERSION!
-    )
     echo.
     echo [Lynx] Core install complete.
 ) else if defined BUNDLED_VERSION if not "!BUNDLED_VERSION!"=="!INSTALLED_VERSION!" (
-    echo [Lynx] Updating Lynx environment to v!BUNDLED_VERSION!...
-    echo.
-    "%UV_BIN%" tool upgrade "%LYNX_PKG%"
-    if errorlevel 1 (
-        echo.
-        echo [Lynx] Warning: could not upgrade right now ^(offline?^); launching existing install.
+    REM Windows does not replace files a running Lynx holds open, and an
+    REM upgrade that stops half way leaves the install broken: exit code 1
+    REM when a process runs from the Lynx environment.
+    powershell -NoProfile -Command "if (Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($env:DATA_DIR + '\uv\', [StringComparison]::OrdinalIgnoreCase) }) { exit 1 } else { exit 0 }"
+    if "!ERRORLEVEL!"=="1" (
+        echo [Lynx] Lynx is still running ^(LynxManager or an editor's server^): close it and
+        echo        launch Lynx again to update to v!BUNDLED_VERSION!. Starting the installed version.
         echo.
     ) else (
-        >"%STAMP_FILE%" echo !BUNDLED_VERSION!
+        echo [Lynx] Updating Lynx environment to v!BUNDLED_VERSION!...
         echo.
-        echo [Lynx] Update complete.
+        "%UV_BIN%" tool install --force "!LYNX_SPEC!"
+        if errorlevel 1 (
+            echo.
+            echo [Lynx] Warning: could not update right now ^(offline?^); launching existing install.
+            echo.
+        ) else (
+            >"%STAMP_FILE%" echo !BUNDLED_VERSION!
+            echo.
+            echo [Lynx] Update complete.
+        )
     )
 )
 

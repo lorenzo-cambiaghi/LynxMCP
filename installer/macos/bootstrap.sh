@@ -75,28 +75,47 @@ if [ -f "$STAMP_FILE" ]; then
     INSTALLED_VERSION="$(tr -d '[:space:]' < "$STAMP_FILE")"
 fi
 
+# The exact version this app brings, so the stamp says what is installed: an
+# upgrade that finds nothing newer on PyPI succeeds as well. A build with no
+# release version (0.0.0-dev) takes the latest.
+LYNX_SPEC="$LYNX_PKG"
+case "$BUNDLED_VERSION" in
+    ''|*[!0-9.]*) ;;
+    *) LYNX_SPEC="$LYNX_PKG==$BUNDLED_VERSION" ;;
+esac
+
 # --- first run: install lynx via uv (downloads ~1 GB once) ------------------
 if [ ! -x "$LYNX_BIN" ] || ! "$UV_BIN" tool list 2>/dev/null | grep -Eq '^lynx(-mcp)?([[:space:]]|$)'; then
     echo "[Lynx] First launch — setting up (this downloads ~1 GB once and"
     echo "       can take several minutes on a slow connection). Subsequent"
     echo "       launches are instant."
     echo
-    "$UV_BIN" tool install --force "$LYNX_PKG"
-    if [ -n "$BUNDLED_VERSION" ]; then
-        printf '%s' "$BUNDLED_VERSION" > "$STAMP_FILE"
+    if "$UV_BIN" tool install --force "$LYNX_SPEC"; then
+        if [ -n "$BUNDLED_VERSION" ]; then
+            printf '%s' "$BUNDLED_VERSION" > "$STAMP_FILE"
+        fi
+    elif [ "$LYNX_SPEC" != "$LYNX_PKG" ]; then
+        # Not on PyPI's mirrors yet: the latest will do, unstamped, and the
+        # next launch tries this version again.
+        echo "[Lynx] v$BUNDLED_VERSION is not available yet; installing the latest release."
+        "$UV_BIN" tool install --force "$LYNX_PKG"
+    else
+        echo
+        echo "X  Setup failed. Check your internet connection and try again."
+        exit 1
     fi
     echo
     echo "[Lynx] Core install complete."
 elif [ -n "$BUNDLED_VERSION" ] && [ "$BUNDLED_VERSION" != "$INSTALLED_VERSION" ]; then
     echo "[Lynx] Updating Lynx environment to v$BUNDLED_VERSION..."
     echo
-    if "$UV_BIN" tool upgrade "$LYNX_PKG"; then
+    if "$UV_BIN" tool install --force "$LYNX_SPEC"; then
         printf '%s' "$BUNDLED_VERSION" > "$STAMP_FILE"
         echo
         echo "[Lynx] Update complete."
     else
         echo
-        echo "[Lynx] Warning: could not upgrade right now (offline?); launching existing install."
+        echo "[Lynx] Warning: could not update right now (offline?); launching existing install."
         echo
     fi
 fi

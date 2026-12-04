@@ -73,8 +73,11 @@ otherwise the current folder, as `lynx serve .` does. A project's own
 
 A desktop installer run over an older one now upgrades the Lynx it set
 up. `bootstrap.bat` and `bootstrap.sh` compare the installer's version
-with the one recorded in `.installer_version`, run `uv tool upgrade`, and
-start the installed version if that fails, offline for instance. On
+with the one recorded in `.installer_version`, install exactly that
+version of `lynx-mcp`, and record it only when the install succeeds;
+offline, they start the installed version and try again next launch. On
+Windows they wait while a Lynx is still running from that install, since
+Windows does not replace files a running program holds open. On
 macOS the check for an existing install used `\b`, which BSD `grep` does
 not know, so every launch reinstalled. `lynx update` recognizes an
 install made by the desktop installer, under `Lynx/uv/tools/`, instead of
