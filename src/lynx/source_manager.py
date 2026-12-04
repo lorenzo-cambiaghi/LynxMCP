@@ -346,17 +346,18 @@ class SourceManager:
     @classmethod
     def _wipe_keeping_user_files(cls, storage_dir: Path) -> None:
         import os
+        import tempfile
         keep = [storage_dir / n for n in cls.USER_FILES if (storage_dir / n).is_file()]
-        aside = storage_dir.with_name(f"{storage_dir.name}.kept-{os.getpid()}")
-        if keep:
-            aside.mkdir(exist_ok=True)
+        aside = Path(tempfile.mkdtemp(prefix=f"{storage_dir.name}.kept-", dir=storage_dir.parent)) if keep else None
+        try:
+            # Moved inside the try: a second file that cannot move must not
+            # leave the first one aside.
             for f in keep:
                 os.replace(f, aside / f.name)
-        try:
             cls._rmtree_with_retry(storage_dir)
         finally:
-            # Back in place even when the wipe failed half way.
-            if keep:
+            # Back in place even when the wipe, or a move, failed half way.
+            if aside is not None:
                 storage_dir.mkdir(parents=True, exist_ok=True)
                 for f in aside.iterdir():
                     os.replace(f, storage_dir / f.name)

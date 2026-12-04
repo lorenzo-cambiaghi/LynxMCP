@@ -267,6 +267,21 @@ def test_a_reset_keeps_what_the_user_put_in_the_folder(tmp_path, monkeypatch):
     assert (storage / "findings.sqlite").read_text() == "verdicts" and (storage / "coverage.json").exists()
     assert [p.name for p in tmp_path.iterdir()] == ["framework"]
 
+    # So does a move aside that fails after the first file went.
+    import os
+    real_replace = os.replace
+
+    def second_held(src, dst):
+        if os.path.basename(src) == "coverage.json" and ".kept-" in str(dst):
+            raise PermissionError("held open")
+        return real_replace(src, dst)
+
+    monkeypatch.setattr(os, "replace", second_held)
+    with pytest.raises(PermissionError):
+        mgr.reset_source("framework", rebuild=False)
+    assert (storage / "findings.sqlite").read_text() == "verdicts", "the verdicts were left aside"
+    assert [p.name for p in tmp_path.iterdir()] == ["framework"], "nothing left aside"
+
 
 def test_probe_child_self_destructs_when_orphaned():
     # Orphan insurance: a probe child whose parent died must hard-exit on its

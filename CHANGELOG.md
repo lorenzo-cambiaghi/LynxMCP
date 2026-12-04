@@ -34,6 +34,11 @@ while the history was still loading, which counts no commits since any
 decision, stood after the history was ready; and a read that began first
 and ended last replaced a newer one. None of these is served now.
 
+A reset that could move the verdicts on findings aside but not the next
+file it keeps (held open by an antivirus, say) left the verdicts in a
+folder beside the store, and the next start began with none. Every file
+moved aside now goes back when anything in the reset fails.
+
 `uvx lynx-mcp`, the command the MCP Registry gives from `server.json`,
 failed: the package had no script by that name. It has one now. With
 arguments it is `lynx`. With none it serves the config named by
