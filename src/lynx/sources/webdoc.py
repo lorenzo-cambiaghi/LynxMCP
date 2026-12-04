@@ -406,7 +406,7 @@ class WebdocBackend(SourceBackend):
         self.request_delay_seconds: float = float(source_config.get("request_delay_seconds", 0.5))
         self.user_agent: str = str(
             source_config.get("user_agent")
-            or "Lynx-DocFetcher/0.4 (+https://github.com/loren/lynx)"
+            or "Lynx-DocFetcher/0.4 (+https://github.com/lorenzo-cambiaghi/LynxMCP)"
         )
         # Opt-in JS rendering for SPA / client-side-rendered sites.
         self.render_js: bool = bool(source_config.get("render_js", False))

@@ -749,7 +749,7 @@ def main() -> int:
         norm_cases = {
             "C:": "C:\\",
             "C:Users": "C:\\Users",        # drive-relative segment -> absolute
-            "C:Users\\loren": "C:\\Users\\loren",
+            "C:Users\\alice": "C:\\Users\\alice",
             "/C:": "C:\\",
             "//C:": "C:\\",
             "\\\\C:": "C:\\",
