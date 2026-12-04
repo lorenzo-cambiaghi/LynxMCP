@@ -67,7 +67,8 @@ now, as on Windows.
 `uvx lynx-mcp`, the command the MCP Registry gives from `server.json`,
 failed: the package had no script by that name. It has one now. With
 arguments it is `lynx`. With none it serves the config named by
-`RAG_CONFIG_PATH`, or a Lynx `config.json` in the current folder, and
+`RAG_CONFIG_PATH`, and says so if that file is missing, or else a Lynx
+`config.json` in the current folder, saved with a BOM or not, and
 otherwise the current folder, as `lynx serve .` does. A project's own
 `config.json` is left alone.
 

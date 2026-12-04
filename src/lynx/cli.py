@@ -1692,18 +1692,22 @@ def main_mcp(argv: Optional[List[str]] = None) -> int:
 
 
 def _lynx_config_to_serve() -> bool:
-    """A file named by RAG_CONFIG_PATH is served as it is. A `./config.json`
-    is served only if it is Lynx's (every Lynx config has `config_version`):
-    plenty of projects keep a config.json of their own, and `uvx lynx-mcp`
-    started in one must index the project, not exit on that file."""
+    """A file named by RAG_CONFIG_PATH is served as it is, and when it is
+    missing `lynx serve` says so: the user asked for that config, and
+    indexing the current folder instead would hide the mistake. A
+    `./config.json` is served only if it is Lynx's (every Lynx config has
+    `config_version`): plenty of projects keep a config.json of their own,
+    and `uvx lynx-mcp` started in one must index the project, not exit on
+    that file."""
     from .config import resolve_config_path
+    if os.environ.get("RAG_CONFIG_PATH"):
+        return True
     path = resolve_config_path()
     if not path.is_file():
         return False
-    if os.environ.get("RAG_CONFIG_PATH"):
-        return True
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        # utf-8-sig, as the loader reads it: Notepad and PowerShell 5 write a BOM.
+        data = json.loads(path.read_text(encoding="utf-8-sig"))
     except (OSError, ValueError):
         return False
     return isinstance(data, dict) and "config_version" in data

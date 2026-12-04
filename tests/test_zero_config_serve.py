@@ -292,10 +292,26 @@ def test_main_mcp_serves_a_cwd_config_json_only_if_it_is_lynx(tmp_path, monkeypa
     assert main_mcp([]) == 0
     assert "web_app" in captured["config"].sources
 
-    # A Lynx config.json in the folder is served as the config.
-    (repo / "config.json").write_text('{"config_version": 2, "sources": {}}', encoding="utf-8")
-    assert main_mcp([]) == 0
-    assert captured["config"] is None
+    # A Lynx config.json in the folder is served as the config, also with
+    # the BOM Notepad writes.
+    for encoding in ("utf-8", "utf-8-sig"):
+        captured.clear()
+        (repo / "config.json").write_text('{"config_version": 2, "sources": {}}', encoding=encoding)
+        assert main_mcp([]) == 0
+        assert captured["config"] is None, encoding
+
+
+def test_main_mcp_serves_the_config_rag_config_path_names_even_when_it_is_missing(tmp_path, monkeypatch):
+    """The user asked for that config: `lynx serve` reports it missing,
+    rather than the current folder being indexed in its place."""
+    from lynx import cli
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("RAG_CONFIG_PATH", str(tmp_path / "nowhere" / "config.json"))
+    calls = []
+    monkeypatch.setattr(cli, "main", lambda argv: calls.append(argv) or 0)
+    assert cli.main_mcp([]) == 0
+    assert calls == [["serve"]]
 
 
 def test_main_mcp_forwards_explicit_args(tmp_path, monkeypatch):
