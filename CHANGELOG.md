@@ -14,6 +14,19 @@ is 1,588 characters shorter in every profile (`core` 5.0k, `standard`
 
 ### Fixed
 
+The distill hook of `lynx connect claude --distill` let through commands
+that are not a test, a build or a read of git, and they ran under
+`Bash(lynx distill:*)` without being asked. It took a program for its
+file name, so `./pytest` or `/tmp/x/git` passed as pytest and git; it
+allowed paths out of the project (`pytest /tmp/x`, `git diff --no-index`
+on a file in `~`); it allowed options that run another program
+(`go test -exec`, `cargo --config`, `npm --script-shell`, an MSBuild
+target or build event such as `-t:Publish`); and `npm run build:publish`
+passed as a build. It now rewrites only a program named bare, with no
+path out of the project and none of those options, and an npm script
+named exactly for a test, a build, a lint or a check. Anything else runs
+as typed, under its own permission.
+
 `uvx lynx-mcp`, the command the MCP Registry gives from `server.json`,
 failed: the package had no script by that name. It has one now. With
 arguments it is `lynx`. With none it serves the config named by

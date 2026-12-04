@@ -426,7 +426,39 @@ def saved(folder: Optional[Path] = None) -> str:
 _SIMPLE = re.compile(r"^[^|&;<>`$()\n]*$")
 
 
-_RUN_SCRIPTS = re.compile(r"(test|build|lint|check|typecheck)\b")
+# A program named by a path (`./pytest`, `/tmp/x/git`) is whatever that file
+# is: only a bare name, as PATH finds it, is the tool.
+_BARE = re.compile(r"[a-z0-9][a-z0-9_.+-]*", re.I)
+
+# `npm run` scripts: one that tests, builds or checks, under a name that does
+# not also say it ships (`build:publish`, `test-deploy`).
+_RUN_SCRIPTS = re.compile(r"(?:test|build|lint|check|typecheck)(?:[:_-][a-z0-9:_-]*)?")
+_SHIPS = re.compile(r"publish|deploy|release|upload|push|ship")
+
+# Options that run something else in the tool's place: another program or a
+# shell, a target or a build event, a logger library, a response file.
+_RUNS_OTHER = {
+    "go": {"exec", "toolexec"},
+    "cargo": {"config"},
+    "npm": {"script-shell", "node-options", "shell"},
+    "dotnet": {"t", "target", "p", "property", "rp", "restoreproperty", "l", "logger",
+               "dl", "distributedlogger"},
+}
+
+
+def _option_name(arg: str) -> str:
+    return re.split(r"[=:]", arg.lstrip("-/"), maxsplit=1)[0].lower()
+
+
+def _leaves_project(arg: str) -> bool:
+    """A path out of the project, as an argument or an option's value:
+    absolute, from the home folder, on a drive, or climbing out with `..`.
+    What the tool runs or reads there is no test or build of this project."""
+    values = [arg]
+    if arg.startswith("-"):
+        m = re.match(r"-+[^=:]*[=:](.*)", arg)
+        values = [m.group(1)] if m else []
+    return any(re.match(r"[/\\~@]|[a-z]:", v, re.I) or ".." in re.split(r"[/\\,]", v) for v in values)
 
 
 def _hook_safe(argv: Sequence[str]) -> bool:
@@ -434,11 +466,19 @@ def _hook_safe(argv: Sequence[str]) -> bool:
     rewritten command runs under the one permission `Bash(lynx distill:*)`,
     so a command that publishes, installs or runs any package (`npm
     publish`, `npx`, `cargo install`) is left as it is, to its own
-    permission and its own deny rules."""
-    words = [os.path.basename(a).lower().removesuffix(".exe").removesuffix(".cmd") for a in argv]
-    w0, rest = words[0], words[1:]
+    permission and its own deny rules, and so is one that names a program
+    by its path, reaches out of the project or swaps in another program
+    through an option (`go test -exec`, `npm test --script-shell`)."""
+    if not _BARE.fullmatch(argv[0]):
+        return False
+    w0 = argv[0].lower().removesuffix(".exe").removesuffix(".cmd")
+    rest = [a.lower() for a in argv[1:]]
     sub = rest[0] if rest else ""
     kind = kind_of(argv)
+    if any(_leaves_project(a) for a in argv[1:]):
+        return False
+    if any(a.startswith("-") and _option_name(a) in _RUNS_OTHER.get(kind, ()) for a in argv[1:]):
+        return False
     if kind == "pytest":
         return w0 in ("pytest", "py.test") or rest[:2] == ["-m", "pytest"]
     if kind == "go":
@@ -454,7 +494,8 @@ def _hook_safe(argv: Sequence[str]) -> bool:
             return False
         if sub in ("test", "t", "build", "lint"):
             return True
-        return sub in ("run", "run-script") and len(rest) > 1 and bool(_RUN_SCRIPTS.match(rest[1]))
+        return (sub in ("run", "run-script") and len(rest) > 1
+                and bool(_RUN_SCRIPTS.fullmatch(rest[1])) and not _SHIPS.search(rest[1]))
     return False
 
 

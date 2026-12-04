@@ -181,6 +181,28 @@ def test_the_hook_leaves_what_could_publish_install_or_run_any_package(monkeypat
         assert d.hook_rewrite(c) is None, c
 
 
+def test_the_hook_leaves_a_program_named_by_path_a_path_out_of_the_project_and_options_that_run_another(monkeypatch):
+    """Every rewritten command runs under `Bash(lynx distill:*)`: a file
+    named pytest is not pytest, a test run out of the project tests nothing
+    of it, and `-exec`, `--script-shell`, a target or a build event run
+    whatever they name."""
+    monkeypatch.setattr(d.shutil, "which", lambda name: "/usr/bin/lynx")
+    for c in ("npm run build:prod", "npm run lint:fix", "dotnet test -c Release --no-build", "go test -run TestX ./pkg/...",
+              "pytest tests/unit -k fast", "pytest -p no:cacheprovider -q", "cargo test -p mycrate",
+              "git diff main..HEAD", "git show HEAD:src/app.py", "git log -5 -- src"):
+        assert d.hook_rewrite(c) == f"lynx distill -- {c}", c
+    for c in ("./pytest", "/tmp/evil/pytest -q", "./git status", "./cargo build", "./npm test", "C:/tools/pytest",
+              "python /tmp/-m /tmp/pytest", "pytest /tmp/evil", "pytest ../other/tests", "pytest ~/x",
+              "git diff --no-index /dev/null ~/.ssh/id_rsa", "cargo test --manifest-path ../x/Cargo.toml",
+              "npm test --prefix /tmp/evil", "go test -exec /tmp/evil ./...", "go test -toolexec=perl ./...",
+              "go test -exec perl ./...", "dotnet build -t:Publish", "dotnet build /t:Publish", "msbuild -t:Publish",
+              "dotnet build -p:PreBuildEvent=evil", "dotnet build @x.rsp", "dotnet test -logger:x.dll",
+              "cargo test --config build.rustc-wrapper=perl", "npm test --script-shell=perl",
+              "npm test --node-options=--require=x.js", "npm run build:publish", "npm run test-deploy",
+              "npm run check:release"):
+        assert d.hook_rewrite(c) is None, c
+
+
 def test_the_hook_calls_this_lynx_when_lynx_is_not_on_the_path(monkeypatch):
     monkeypatch.setattr(d.shutil, "which", lambda name: None)
     got = d.hook_rewrite("pytest -q")

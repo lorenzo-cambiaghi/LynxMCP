@@ -1672,12 +1672,17 @@ PreToolUse hook on Bash rewrites each simple command of those kinds (no
 pipe, `&&`, redirection or `$`) to run through `lynx distill`: tests,
 builds and reads of git only. `npm publish`, `npx`, `npm install`, `cargo
 install`, `cargo run` and `dotnet publish` stay as they are, so they keep
-their own permissions and deny rules. Claude Code checks permissions on
-the rewritten command, so allow `Bash(lynx distill:*)`. When `lynx` is not
-on the PATH the command calls Python with `-m lynx`, which that rule does
-not match, and each one is asked. Auto mode refuses a command a hook
-changed after it was reviewed: leave the hook out there and rely on the
-brief.
+their own permissions and deny rules. So does a command that names its
+program by a path (`./pytest`), takes a path out of the project (absolute,
+from `~` or climbing out with `..`), uses an option that runs something
+else (`go test -exec`, `cargo --config`, `npm --script-shell` or
+`--node-options`, an MSBuild target, property, logger or response file),
+or runs an npm script whose name says it ships (`build:publish`). Claude
+Code checks permissions on the rewritten command, so allow
+`Bash(lynx distill:*)`. When `lynx` is not on the PATH the command calls
+Python with `-m lynx`, which that rule does not match, and each one is
+asked. Auto mode refuses a command a hook changed after it was reviewed:
+leave the hook out there and rely on the brief.
 
 #### The read guard
 
