@@ -1669,20 +1669,31 @@ that distilling would shorten by less than a fifth is printed as it is.
 `lynx brief` writes a line telling the agent to run tests, builds and git
 history this way. `lynx connect claude --distill` goes further: a
 PreToolUse hook on Bash rewrites each simple command of those kinds (no
-pipe, `&&`, redirection or `$`) to run through `lynx distill`: tests,
-builds and reads of git only. `npm publish`, `npx`, `npm install`, `cargo
-install`, `cargo run` and `dotnet publish` stay as they are, so they keep
-their own permissions and deny rules. So does a command that names its
-program by a path (`./pytest`), takes a path out of the project (absolute,
-from `~` or climbing out with `..`), uses an option that runs something
-else (`go test -exec`, `cargo --config`, `npm --script-shell` or
-`--node-options`, an MSBuild target, property, logger or response file),
-or runs an npm script whose name says it ships (`build:publish`). Claude
-Code checks permissions on the rewritten command, so allow
-`Bash(lynx distill:*)`. When `lynx` is not on the PATH the command calls
-Python with `-m lynx`, which that rule does not match, and each one is
-asked. Auto mode refuses a command a hook changed after it was reviewed:
-leave the hook out there and rely on the brief.
+pipe, `&&`, redirection, `$`, braces or `%`) to run through
+`lynx distill`: tests, builds and reads of git only. `npm publish`, `npx`,
+`npm install`, `cargo install`, `cargo run` and `dotnet publish` stay as
+they are, and so does a command that names its program by a path
+(`./pytest`), takes a path out of the project, uses an option that runs
+something else (`go test -exec`, `cargo --config`, `npm --script-shell`,
+an MSBuild target, property or build logger) or deletes what it names
+(`pytest --basetemp`), or runs an npm script whose name says it ships
+(`build:publish`).
+
+That is a filter, not a sandbox: a test runs the project's code, and a
+tool has more options than any list. Claude Code checks permissions on
+the rewritten command, so give it the rules you would give the command
+without the hook, behind the same prefix:
+
+```json
+"allow": ["Bash(lynx distill -- pytest:*)", "Bash(lynx distill -- npm test:*)",
+          "Bash(lynx distill -- git diff:*)", "Bash(lynx distill -- git log:*)"]
+```
+
+Do not allow `Bash(lynx distill:*)`: it would let through whatever the
+hook rewrites. When `lynx` is not on the PATH the command calls Python
+with `-m lynx`, which those rules do not match, and each one is asked.
+Auto mode refuses a command a hook changed after it was reviewed: leave
+the hook out there and rely on the brief.
 
 #### The read guard
 

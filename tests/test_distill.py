@@ -3,6 +3,7 @@ build or git command, the rest kept for `lynx expand`."""
 from __future__ import annotations
 
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -181,26 +182,60 @@ def test_the_hook_leaves_what_could_publish_install_or_run_any_package(monkeypat
         assert d.hook_rewrite(c) is None, c
 
 
-def test_the_hook_leaves_a_program_named_by_path_a_path_out_of_the_project_and_options_that_run_another(monkeypatch):
-    """Every rewritten command runs under `Bash(lynx distill:*)`: a file
-    named pytest is not pytest, a test run out of the project tests nothing
-    of it, and `-exec`, `--script-shell`, a target or a build event run
-    whatever they name."""
+def test_the_hook_leaves_a_program_named_by_path_a_path_out_of_the_project_and_options_that_run_another(tmp_path, monkeypatch):
+    """A filter in front of the permission: a file named pytest is not
+    pytest, a test run out of the project tests nothing of it, `-exec`,
+    `--script-shell`, a target or a build event run whatever they name, and
+    braces or a cmd.exe variable turn into other words after the check."""
     monkeypatch.setattr(d.shutil, "which", lambda name: "/usr/bin/lynx")
+    monkeypatch.delenv("CLAUDE_PROJECT_DIR", raising=False)
+    project = tmp_path / "proj"
+    (project / "tests").mkdir(parents=True)
+    inside = (project / "tests" / "test_a.py").as_posix()
+    bash_inside = inside if os.name != "nt" else "/" + inside[0].lower() + inside[2:]
+
+    def rewrite(c, cwd=project):
+        return d.hook_rewrite(c, cwd=str(cwd), root=str(project))
+
     for c in ("npm run build:prod", "npm run lint:fix", "dotnet test -c Release --no-build", "go test -run TestX ./pkg/...",
               "pytest tests/unit -k fast", "pytest -p no:cacheprovider -q", "cargo test -p mycrate",
-              "git diff main..HEAD", "git show HEAD:src/app.py", "git log -5 -- src"):
-        assert d.hook_rewrite(c) == f"lynx distill -- {c}", c
+              "git diff main..HEAD", "git show HEAD:src/app.py", "git log -5 -- src", f"pytest {inside} -q",
+              f"python -m pytest {bash_inside}", "pnpm test --filter @scope/web", "npm test -w @scope/pkg",
+              "npm run build --workspace=@scope/app", "git diff @", "dotnet test --logger trx", "dotnet build @x.rsp"):
+        assert rewrite(c) == f"lynx distill -- {c}", c
+    assert rewrite("git status ..", cwd=project / "tests") == "lynx distill -- git status .."
     for c in ("./pytest", "/tmp/evil/pytest -q", "./git status", "./cargo build", "./npm test", "C:/tools/pytest",
               "python /tmp/-m /tmp/pytest", "pytest /tmp/evil", "pytest ../other/tests", "pytest ~/x",
               "git diff --no-index /dev/null ~/.ssh/id_rsa", "cargo test --manifest-path ../x/Cargo.toml",
               "npm test --prefix /tmp/evil", "go test -exec /tmp/evil ./...", "go test -toolexec=perl ./...",
               "go test -exec perl ./...", "dotnet build -t:Publish", "dotnet build /t:Publish", "msbuild -t:Publish",
-              "dotnet build -p:PreBuildEvent=evil", "dotnet build @x.rsp", "dotnet test -logger:x.dll",
+              "dotnet build -p:PreBuildEvent=evil", "dotnet build @../x.rsp", "dotnet build -logger:x.dll",
               "cargo test --config build.rustc-wrapper=perl", "npm test --script-shell=perl",
               "npm test --node-options=--require=x.js", "npm run build:publish", "npm run test-deploy",
-              "npm run check:release"):
-        assert d.hook_rewrite(c) is None, c
+              "npm run check:release", "git diff {--output=notes.txt,}", "dotnet build {-p:PreBuildEvent=x,}",
+              "npm test -- --config=%USERPROFILE%/x.js", "pytest --basetemp=src", "pytest -c../evil.ini",
+              "pytest -o pythonpath=../evil"):
+        assert rewrite(c) is None, c
+    out = json.loads(d.hook(json.dumps({"tool_input": {"command": "git status .."}, "cwd": str(project)})))
+    assert out == {}, "the folder the command runs in comes from the hook input"
+
+
+def test_a_bare_program_is_looked_for_in_the_path_never_in_the_current_folder(tmp_path, monkeypatch):
+    """A shell runs `git` from the PATH; a git.cmd in the project must not
+    run instead (Windows' `shutil.which` looks in the current folder first)."""
+    project, tools = tmp_path / "proj", tmp_path / "tools"
+    project.mkdir()
+    tools.mkdir()
+    name = "fakegit.cmd" if os.name == "nt" else "fakegit"
+    for folder in (project, tools):
+        (folder / name).write_text("@echo off\n" if os.name == "nt" else "#!/bin/sh\n", encoding="utf-8")
+        (folder / name).chmod(0o755)
+    monkeypatch.chdir(project)
+    monkeypatch.setenv("PATH", str(tools))
+    assert Path(d._on_path("fakegit")).parent == tools
+    monkeypatch.setenv("PATH", os.pathsep.join([str(project), os.curdir]))
+    assert d._on_path("fakegit") is None
+    assert d.run(["fakegit"], folder=tmp_path / "store") == 127
 
 
 def test_the_hook_calls_this_lynx_when_lynx_is_not_on_the_path(monkeypatch):

@@ -1020,7 +1020,8 @@ def _build_parser() -> argparse.ArgumentParser:
         "--distill", action="store_true",
         help="Claude Code only: also add a PreToolUse hook that runs test, build and git "
              "commands through `lynx distill` (errors and summary; the rest via `lynx expand`). "
-             "Allow `Bash(lynx distill:*)`; auto mode refuses a command a hook rewrote.",
+             "Allow each command as without the hook, behind the prefix (`Bash(lynx distill -- pytest:*)`), "
+             "never `Bash(lynx distill:*)`; auto mode refuses a command a hook rewrote.",
     )
     sp_connect.add_argument(
         "--disconnect", action="store_true",

@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+Upgrading from 1.15.0: if you turned on the distill hook and allowed
+`Bash(lynx distill:*)`, as the 1.15.0 guide said, take that rule out and
+allow each command as you would without the hook, behind the prefix:
+`Bash(lynx distill -- pytest:*)`, `Bash(lynx distill -- git diff:*)`.
+`lynx connect claude --distill` names the broad rule if your settings
+still have it. Nothing is re-indexed.
+
 ### Changed
 
 The three tools Claude Code's hooks call, `prompt_hook`, `read_guard` and
@@ -15,17 +22,24 @@ is 1,588 characters shorter in every profile (`core` 5.0k, `standard`
 ### Fixed
 
 The distill hook of `lynx connect claude --distill` let through commands
-that are not a test, a build or a read of git, and they ran under
-`Bash(lynx distill:*)` without being asked. It took a program for its
-file name, so `./pytest` or `/tmp/x/git` passed as pytest and git; it
-allowed paths out of the project (`pytest /tmp/x`, `git diff --no-index`
-on a file in `~`); it allowed options that run another program
-(`go test -exec`, `cargo --config`, `npm --script-shell`, an MSBuild
-target or build event such as `-t:Publish`); and `npm run build:publish`
-passed as a build. It now rewrites only a program named bare, with no
-path out of the project and none of those options, and an npm script
-named exactly for a test, a build, a lint or a check. Anything else runs
-as typed, under its own permission.
+that are not a test, a build or a read of git, and with the rule the
+1.15.0 guide gave, `Bash(lynx distill:*)`, they ran without being asked.
+It took a program for its file name, so `./pytest` or `/tmp/x/git`
+passed as pytest and git; it allowed paths out of the project
+(`pytest /tmp/x`, `git diff --no-index` on a file in `~`), options that
+run another program (`go test -exec`, `cargo --config`,
+`npm --script-shell`, an MSBuild target or build event such as
+`-t:Publish`), braces that bash turns into such an option after the
+check (`git diff {--output=x,}`), and `npm run build:publish` as a
+build. It now rewrites only a program named bare and found on the PATH,
+never in the current folder, with no path out of the project, no braces
+or `%`, none of those options and no `pytest --basetemp`, and an npm
+script named exactly for a test, a build, a lint or a check. A path
+inside the project may be absolute, and `@scope/pkg` is a package. The
+filter is no sandbox, though: a test runs the project's code. The guide
+and `lynx connect claude --distill` now give one rule per command,
+`Bash(lynx distill -- pytest:*)`, as the command would need without the
+hook.
 
 `why` and the wiki could answer from the decisions the file hook read last
 when that list was wrong rather than late. A read that failed in the

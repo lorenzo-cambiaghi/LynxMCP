@@ -345,6 +345,27 @@ def _printable_stdout() -> None:
         pass
 
 
+def _on_path(name: str) -> Optional[str]:
+    """Where a shell finds a program named bare: in the PATH, never in the
+    current folder. On Windows `shutil.which` looks there first (before
+    Python 3.12, whatever NoDefaultCurrentDirectoryInExePath says), so a
+    git.cmd in the project ran for `git`."""
+    exts = [""]
+    if os.name == "nt":
+        pathext = [e.lower() for e in os.environ.get("PATHEXT", ".COM;.EXE;.BAT;.CMD").split(os.pathsep) if e]
+        exts = ([""] if os.path.splitext(name)[1].lower() in pathext else []) + pathext
+    here = os.path.normcase(os.path.realpath(os.getcwd()))
+    for folder in os.environ.get("PATH", "").split(os.pathsep):
+        folder = folder.strip('"')
+        if not folder or folder == os.curdir or os.path.normcase(os.path.realpath(folder)) == here:
+            continue
+        for ext in exts:
+            candidate = os.path.join(folder, name + ext)
+            if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+                return candidate
+    return None
+
+
 def run(argv: Sequence[str], folder: Optional[Path] = None) -> int:
     """Run `argv`, print its distilled output and where the rest is, and
     return its exit code."""
@@ -352,7 +373,10 @@ def run(argv: Sequence[str], folder: Optional[Path] = None) -> int:
     if not argv:
         print("usage: lynx distill -- <command> [args...]", file=sys.stderr)
         return 2
-    exe = shutil.which(argv[0]) or argv[0]
+    exe = shutil.which(argv[0]) if re.search(r"[/\\:]", argv[0]) else _on_path(argv[0])
+    if exe is None:
+        print(f"lynx distill: {argv[0]} is not on the PATH", file=sys.stderr)
+        return 127
     try:
         proc = subprocess.run([exe, *argv[1:]], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     except OSError as e:
@@ -422,8 +446,11 @@ def saved(folder: Optional[Path] = None) -> str:
 # ----------------------------------------------------------------------
 
 # A simple command: no pipe, list, redirection or substitution, which would
-# make "the command's output" something else.
-_SIMPLE = re.compile(r"^[^|&;<>`$()\n]*$")
+# make "the command's output" something else, and nothing a shell turns into
+# other words after this check: braces (bash reads `{--output=x,}` as
+# `--output=x`) or a cmd.exe variable (`%USERPROFILE%`, expanded where npm
+# runs through its .cmd shim).
+_SIMPLE = re.compile(r"^[^|&;<>`$(){}%\n]*$")
 
 
 # A program named by a path (`./pytest`, `/tmp/x/git`) is whatever that file
@@ -435,49 +462,89 @@ _BARE = re.compile(r"[a-z0-9][a-z0-9_.+-]*", re.I)
 _RUN_SCRIPTS = re.compile(r"(?:test|build|lint|check|typecheck)(?:[:_-][a-z0-9:_-]*)?")
 _SHIPS = re.compile(r"publish|deploy|release|upload|push|ship")
 
-# Options that run something else in the tool's place: another program or a
-# shell, a target or a build event, a logger library, a response file.
-_RUNS_OTHER = {
+# Options that run something else in the tool's place (another program or a
+# shell, a target or a build event), or that delete what they name (pytest
+# empties its --basetemp).
+_REFUSED = {
+    "pytest": {"basetemp"},
     "go": {"exec", "toolexec"},
     "cargo": {"config"},
     "npm": {"script-shell", "node-options", "shell"},
-    "dotnet": {"t", "target", "p", "property", "rp", "restoreproperty", "l", "logger",
-               "dl", "distributedlogger"},
+    "dotnet": {"t", "target", "p", "property", "rp", "restoreproperty"},
 }
+# A build loads a logger library; `dotnet test --logger trx` only names one.
+_BUILD_LOGGERS = {"l", "logger", "dl", "distributedlogger"}
 
 
 def _option_name(arg: str) -> str:
     return re.split(r"[=:]", arg.lstrip("-/"), maxsplit=1)[0].lower()
 
 
-def _leaves_project(arg: str) -> bool:
-    """A path out of the project, as an argument or an option's value:
-    absolute, from the home folder, on a drive, or climbing out with `..`.
-    What the tool runs or reads there is no test or build of this project."""
-    values = [arg]
+def _within(path: str, root: str) -> bool:
+    root = os.path.normcase(os.path.realpath(root))
+    try:
+        return os.path.commonpath([os.path.normcase(path), root]) == root
+    except ValueError:  # another drive
+        return False
+
+
+def _leaves_project(arg: str, here: str, root: str, files_at: bool) -> bool:
+    """A path out of the project, as an argument, an option's value or what
+    follows `name=`: one from the home folder, or one that, read from the
+    command's folder, lands outside the project's. What the tool runs, reads
+    or writes there is no test or build of this project. `@file` is a file
+    of arguments only for the tools that read one (`files_at`); elsewhere
+    `@scope/pkg` is a package."""
+    from .read_guard import _native
     if arg.startswith("-"):
         m = re.match(r"-+[^=:]*[=:](.*)", arg)
-        values = [m.group(1)] if m else []
-    return any(re.match(r"[/\\~@]|[a-z]:", v, re.I) or ".." in re.split(r"[/\\,]", v) for v in values)
+        values = m.group(1).split(",") if m else ([arg[2:]] if not arg.startswith("--") and len(arg) > 2 else [])
+    else:
+        values = [arg, arg.split("=", 1)[1]] if "=" in arg else [arg]
+    for v in values:
+        if v.startswith("@"):
+            if not files_at:
+                continue
+            v = v[1:]
+        if v.startswith("~"):
+            return True
+        if not v:
+            continue
+        try:
+            full = os.path.realpath(os.path.join(here, _native(v)))
+        except (OSError, ValueError):
+            continue
+        if not _within(full, root):
+            return True
+    return False
 
 
-def _hook_safe(argv: Sequence[str]) -> bool:
-    """A test, a build or a read of git: what the hook may rewrite. Every
-    rewritten command runs under the one permission `Bash(lynx distill:*)`,
-    so a command that publishes, installs or runs any package (`npm
-    publish`, `npx`, `cargo install`) is left as it is, to its own
-    permission and its own deny rules, and so is one that names a program
-    by its path, reaches out of the project or swaps in another program
-    through an option (`go test -exec`, `npm test --script-shell`)."""
+def _hook_safe(argv: Sequence[str], here: Optional[str] = None, root: Optional[str] = None) -> bool:
+    """A test, a build or a read of git: what the hook may rewrite. A
+    command that publishes, installs or runs any package (`npm publish`,
+    `npx`, `cargo install`) is left as it is, and so is one that names a
+    program by its path, reaches out of the project (`root`, read from the
+    command's folder `here`) or swaps in another program through an option
+    (`go test -exec`, `npm test --script-shell`).
+
+    A filter, not a sandbox: a test runs the project's code, and a tool has
+    more options than any list. The permission is what guards, one rule per
+    command as without the hook (`Bash(lynx distill -- pytest:*)`), never
+    `Bash(lynx distill:*)`, which would let through whatever passes here."""
     if not _BARE.fullmatch(argv[0]):
         return False
+    here = here or os.getcwd()
+    root = root or here
     w0 = argv[0].lower().removesuffix(".exe").removesuffix(".cmd")
     rest = [a.lower() for a in argv[1:]]
     sub = rest[0] if rest else ""
     kind = kind_of(argv)
-    if any(_leaves_project(a) for a in argv[1:]):
+    if any(_leaves_project(a, here, root, files_at=kind in ("dotnet", "pytest")) for a in argv[1:]):
         return False
-    if any(a.startswith("-") and _option_name(a) in _RUNS_OTHER.get(kind, ()) for a in argv[1:]):
+    refused = _REFUSED.get(kind, set())
+    if kind == "dotnet" and (w0 == "msbuild" or sub == "build"):
+        refused = refused | _BUILD_LOGGERS
+    if any(a.startswith(("-", "/")) and _option_name(a) in refused for a in argv[1:]):
         return False
     if kind == "pytest":
         return w0 in ("pytest", "py.test") or rest[:2] == ["-m", "pytest"]
@@ -501,17 +568,20 @@ def _hook_safe(argv: Sequence[str]) -> bool:
 
 def lynx_command() -> str:
     """How a rewritten command calls this Lynx: `lynx` when it is on PATH,
-    which is what `Bash(lynx distill:*)` allows, else this interpreter with
-    `-m lynx` (a command that rule does not match, so it is asked)."""
+    which the rules `Bash(lynx distill -- <command>:*)` match, else this
+    interpreter with `-m lynx` (a command they do not match, so it is
+    asked)."""
     if shutil.which("lynx"):
         return "lynx"
     return f"{shlex.quote(Path(sys.executable).as_posix())} -m lynx"
 
 
-def hook_rewrite(command: str, lynx: Optional[str] = None) -> Optional[str]:
+def hook_rewrite(command: str, lynx: Optional[str] = None, cwd: Optional[str] = None,
+                 root: Optional[str] = None) -> Optional[str]:
     """The command run through `lynx distill`, or None when it is not a
     simple test, build or git read distill reads (anything else runs as it
-    is)."""
+    is). `cwd` is the folder the command runs in, `root` the project's
+    (Claude Code's CLAUDE_PROJECT_DIR), both the current folder by default."""
     c = (command or "").strip()
     if not c or not _SIMPLE.match(c):
         return None
@@ -522,7 +592,8 @@ def hook_rewrite(command: str, lynx: Optional[str] = None) -> Optional[str]:
     # An assignment first (`LANG=C pytest`) is no kind distill reads either.
     if not argv or os.path.basename(argv[0]).lower().startswith("lynx"):
         return None
-    if kind_of(argv) == "generic" or not _hook_safe(argv):
+    here = cwd or os.getcwd()
+    if kind_of(argv) == "generic" or not _hook_safe(argv, here, root or os.environ.get("CLAUDE_PROJECT_DIR") or here):
         return None
     return f"{lynx or lynx_command()} distill -- {c}"
 
@@ -530,14 +601,16 @@ def hook_rewrite(command: str, lynx: Optional[str] = None) -> Optional[str]:
 def hook(stdin_text: str, lynx: Optional[str] = None) -> str:
     """Claude Code's PreToolUse hook on Bash (type command): the hook input
     on stdin, the hook JSON out. The command it rewrites needs a permission
-    of its own (`Bash(lynx distill:*)`), and auto mode refuses a command a
-    hook changed (probed 2026-12-01): the hook is opt-in for that reason."""
+    of its own (`Bash(lynx distill -- pytest:*)`, one per command), and auto
+    mode refuses a command a hook changed (probed 2026-12-01): the hook is
+    opt-in for that reason."""
     try:
         data = json.loads(stdin_text or "{}")
         command = ((data.get("tool_input") or {}).get("command")) or ""
+        cwd = data.get("cwd") or None
     except (ValueError, AttributeError):
         return "{}"
-    new = hook_rewrite(command, lynx)
+    new = hook_rewrite(command, lynx, cwd=cwd)
     if not new:
         return "{}"
     return json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "updatedInput": {"command": new}}})

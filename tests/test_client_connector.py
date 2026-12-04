@@ -386,6 +386,23 @@ def test_the_distill_hook_comes_only_with_distill_and_goes_without_it(tmp_path):
     assert _settings(tmp_path)["hooks"] == {"PreToolUse": [guard]}
 
 
+def test_the_distill_hook_says_which_rules_to_allow_and_which_to_take_out(tmp_path):
+    """A rule for every `lynx distill` lets through whatever the hook's
+    filter passes: connect names the rules per command, and the broad one
+    if the settings already allow it (as the 1.15.0 guide said to)."""
+    from lynx.client_connector import install_hooks
+    (tmp_path / ".claude").mkdir()
+    settings = tmp_path / ".claude" / "settings.json"
+    settings.write_text(json.dumps({"permissions": {"allow": ["Bash(git status)", "Bash(lynx distill:*)"]}}),
+                        encoding="utf-8")
+    res = install_hooks(home=tmp_path, distill_command="lynx")
+    assert res.ok and "Bash(lynx distill -- pytest:*)" in res.message
+    assert "Take Bash(lynx distill:*) out of permissions.allow" in res.message
+    assert _settings(tmp_path)["permissions"]["allow"] == ["Bash(git status)", "Bash(lynx distill:*)"], \
+        "the user's permissions are theirs to change"
+    assert "Bash(lynx distill" not in install_hooks(home=tmp_path).message
+
+
 def test_corrupt_claude_settings_are_not_overwritten(tmp_path):
     (tmp_path / ".claude").mkdir()
     bad = (tmp_path / ".claude" / "settings.json")

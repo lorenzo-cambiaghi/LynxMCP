@@ -799,6 +799,21 @@ def _settings_hooks(data: dict, dest: Path) -> Tuple[Optional[dict], Optional[st
     return hooks, None
 
 
+def _distill_rules_note(data: dict) -> str:
+    """What `connect --distill` says about permissions: the rewritten command
+    needs the rule the command would need without the hook, behind the
+    prefix, and a rule for every `lynx distill` would let through whatever
+    the hook's filter passes (a filter, not a sandbox: distill.py)."""
+    allow = (data.get("permissions") or {}).get("allow") or []
+    broad = [r for r in allow if isinstance(r, str)
+             and r.replace(" ", "") in ("Bash(lynxdistill:*)", "Bash(lynxdistill*)")]
+    note = (" Allow each command as you would without the hook, behind the prefix: "
+            "Bash(lynx distill -- pytest:*), Bash(lynx distill -- git diff:*).")
+    if broad:
+        note += f" Take {broad[0]} out of permissions.allow: it lets through whatever the hook rewrites."
+    return note
+
+
 def install_hooks(server_name: str = "lynx", *, home: Optional[Path] = None,
                   dry_run: bool = False, distill_command: Optional[str] = None) -> ConnectResult:
     """Add (or update) Lynx's hooks in ~/.claude/settings.json, keeping
@@ -813,6 +828,7 @@ def install_hooks(server_name: str = "lynx", *, home: Optional[Path] = None,
         return ConnectResult(ok=False, client_key="claude", message=err, config_path=dest)
     new_hooks = dict(hooks)
     groups = lynx_hook_groups(server_name, distill_command)
+    note = _distill_rules_note(data) if distill_command else ""
     for event in _HOOK_EVENTS:
         kept = _without_lynx_hook(hooks.get(event, []))
         if event in groups:
@@ -823,17 +839,17 @@ def install_hooks(server_name: str = "lynx", *, home: Optional[Path] = None,
             del new_hooks[event]  # a distill hook a connect without --distill takes out
     if new_hooks == hooks:
         return ConnectResult(ok=True, client_key="claude", config_path=dest,
-                             message=f"The Lynx hooks are already in {dest}.")
+                             message=f"The Lynx hooks are already in {dest}." + note)
     updated = {**data, "hooks": new_hooks}
     if dry_run:
         return ConnectResult(ok=True, client_key="claude", config_path=dest, dry_run=True,
-                             message=f"[dry-run] Would add the Lynx hooks to {dest}",
+                             message=f"[dry-run] Would add the Lynx hooks to {dest}." + note,
                              preview_json=json.dumps(updated, indent=2) + "\n")
     backup, write_err = _write_json_atomic(dest, updated)
     if write_err is not None:
         return ConnectResult(ok=False, client_key="claude", message=write_err, config_path=dest)
     return ConnectResult(ok=True, client_key="claude", config_path=dest, backup_path=backup,
-                         message=f"Added the Lynx hooks to {dest}.")
+                         message=f"Added the Lynx hooks to {dest}." + note)
 
 
 def remove_hooks(*, home: Optional[Path] = None) -> ConnectResult:
