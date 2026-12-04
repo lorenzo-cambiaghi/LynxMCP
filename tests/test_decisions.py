@@ -448,3 +448,23 @@ def test_the_hook_never_waits_for_the_decisions_or_the_vendor_docs(tmp_path, mon
         job.join(30)
     assert [d.id for d in b.decisions(wait=False)] == ["0001"]
     assert b.vendor_index(wait=False) is not None
+
+
+def test_decisions_in_subfolders_come_in_name_order_on_every_file_system(tmp_path, monkeypatch):
+    """Windows lists a folder by name, Linux in no order: the decisions of
+    nested folders come in the same order either way."""
+    for rel, n in (("b/0001-index-next-to-source.md", "0001"), ("a/0002-index-next-to-source.md", "0002")):
+        path = tmp_path / "docs" / "decisions" / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(PLAIN, encoding="utf-8")
+
+    def backwards(top):
+        names = os.listdir(top)
+        dirs = sorted((n for n in names if os.path.isdir(os.path.join(top, n))), reverse=True)
+        files = sorted((n for n in names if not os.path.isdir(os.path.join(top, n))), reverse=True)
+        yield top, dirs, files
+        for d in dirs:  # the caller's sorting of `dirs` holds, as in os.walk
+            yield from backwards(os.path.join(top, d))
+
+    monkeypatch.setattr(dec.os, "walk", backwards)
+    assert [d.id for d in dec.read_decisions(str(tmp_path))] == ["0002", "0001"]

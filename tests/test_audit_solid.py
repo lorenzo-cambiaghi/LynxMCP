@@ -615,3 +615,23 @@ def test_a_type_used_in_these_ways_is_not_dead_code(tmp_path, monkeypatch, name)
         monkeypatch.setitem(CODE, rel, text)
     dead = [f.title for f in _audit(tmp_path)[0] if f.title.endswith("is used by nothing")]
     assert not any(name in t for t in dead), dead
+
+
+def test_the_audit_does_not_follow_the_order_a_folder_is_listed_in(tmp_path, monkeypatch):
+    """Windows lists a folder by name, Linux in no order: with two folders
+    named like the package, and its projects and files listed backwards,
+    the audit picks the same folder and finds the same."""
+    root = tmp_path / "code"
+    for rel, text in {**CODE, "lib/Pkg/Old.cs": "namespace Old;\npublic class Old { }\n"}.items():
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text(text, encoding="utf-8")
+    from lynx.audit.solid import audit
+    from lynx.graph import GraphLayer
+    layer = GraphLayer(storage_dir=tmp_path / "graph", codebase_path=root, supported_extensions=[".cs"])
+    layer.rebuild(force=True)
+    by_name = audit(layer.graph, root, "Pkg")
+    real_glob, real_rglob = Path.glob, Path.rglob
+    monkeypatch.setattr(Path, "glob", lambda self, pattern, *a, **k: iter(sorted(real_glob(self, pattern, *a, **k), reverse=True)))
+    monkeypatch.setattr(Path, "rglob", lambda self, pattern, *a, **k: iter(sorted(real_rglob(self, pattern, *a, **k), reverse=True)))
+    assert audit(layer.graph, root, "Pkg") == by_name
+    assert by_name[1] == "lib/Pkg"

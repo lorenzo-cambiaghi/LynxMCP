@@ -44,6 +44,12 @@ finding. Its annotation now says it writes, locally and without
 destroying anything, and the description of `mark` says it saves. A
 client that runs read-only tools without asking now asks for it.
 
+Three more readings followed the order a folder is listed in, which on
+Linux is no order: the decisions in subfolders of `docs/decisions`, the
+secrets found outside a git repository, and the C# audit, which with two
+folders named like the package could pick either. They all go by name
+now, as on Windows.
+
 `uvx lynx-mcp`, the command the MCP Registry gives from `server.json`,
 failed: the package had no script by that name. It has one now. With
 arguments it is `lynx`. With none it serves the config named by

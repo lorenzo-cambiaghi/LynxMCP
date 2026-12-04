@@ -160,7 +160,7 @@ class _Codebase:
 
 def _project_refs(root: Path) -> dict:
     refs = {}
-    for csproj in root.rglob("*.csproj"):
+    for csproj in sorted(root.rglob("*.csproj")):
         if any(p in ("bin", "obj") for p in csproj.parts):
             continue
         try:
@@ -213,7 +213,7 @@ def audit(G, root: Path, package: str, top_contract: int = 6, repo: Path | None 
     cb = _Codebase(G, root)
     pkg_dir = root / package
     if not pkg_dir.is_dir():
-        hits = [p for p in root.glob(f"*/{package}") if p.is_dir()]
+        hits = sorted(p for p in root.glob(f"*/{package}") if p.is_dir())
         if not hits:
             raise FileNotFoundError(f"no folder {package!r} under {root}")
         pkg_dir = hits[0]
@@ -289,7 +289,7 @@ def audit(G, root: Path, package: str, top_contract: int = 6, repo: Path | None 
 
     # The package's files, parsed for the facts the graph does not keep.
     facts, usings_of, project_usings = {}, {}, defaultdict(set)
-    for p in pkg_dir.rglob("*.cs"):
+    for p in sorted(pkg_dir.rglob("*.cs")):
         if any(part in ("bin", "obj") for part in p.parts):
             continue
         rel = p.relative_to(root).as_posix()

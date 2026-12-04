@@ -299,8 +299,8 @@ def tree_files(root: str, ignored: Iterable[str] = ()) -> list:
         pass  # no git here: the walk below reads the folder
     rels = []
     for d, dirs, files in os.walk(root):
-        dirs[:] = [x for x in dirs if x not in SKIP_DIRS and not x.startswith(".") or x in (".github", ".gitlab")]
-        for f in files:
+        dirs[:] = sorted(x for x in dirs if x not in SKIP_DIRS and not x.startswith(".") or x in (".github", ".gitlab"))
+        for f in sorted(files):
             rels.append(os.path.relpath(os.path.join(d, f), root).replace("\\", "/"))
     return [r for r in rels if not any(f"/{f}/" in f"/{r}" for f in frags)]
 

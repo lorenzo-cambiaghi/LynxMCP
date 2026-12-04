@@ -185,3 +185,26 @@ def test_the_history_reads_every_path_whatever_the_diff_settings(tmp_path, confi
     got = ss.scan_history(str(root))
     assert sorted((s["rule"], s["path"]) for s in got["secrets"]) == \
         [("aws_access_key", "with space.py"), ("stripe_key", "café.py")]
+
+
+def test_out_of_git_the_files_come_in_name_order_on_every_file_system(tmp_path, monkeypatch):
+    """Windows lists a folder by name, Linux in no order: the same tree
+    gives its secrets in the same order either way."""
+    for rel in ("b.py", "a.py", "sub/d.py", "sub/c.py", "zeta/e.py"):
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_text("x = 1\n", encoding="utf-8")
+
+    def no_git(*args, **kwargs):
+        raise OSError("no git here")
+
+    def backwards(top):
+        names = os.listdir(top)
+        dirs = sorted((n for n in names if os.path.isdir(os.path.join(top, n))), reverse=True)
+        files = sorted((n for n in names if not os.path.isdir(os.path.join(top, n))), reverse=True)
+        yield top, dirs, files
+        for d in dirs:  # the caller's pruning and sorting of `dirs` holds, as in os.walk
+            yield from backwards(os.path.join(top, d))
+
+    monkeypatch.setattr(ss.subprocess, "run", no_git)
+    monkeypatch.setattr(ss.os, "walk", backwards)
+    assert ss.tree_files(str(tmp_path)) == ["a.py", "b.py", "sub/c.py", "sub/d.py", "zeta/e.py"]

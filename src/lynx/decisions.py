@@ -254,7 +254,8 @@ def read_decisions(root: str, *, code_files: Optional[Iterable[str]] = None) -> 
     tracked = _git(root, "ls-files", "-z")
     tracked_set = set(tracked.split("\0")) if tracked is not None else None
     for d in decision_dirs(root):
-        for dirpath, _dirs, files in os.walk(os.path.join(root, d)):
+        for dirpath, dirs, files in os.walk(os.path.join(root, d)):
+            dirs.sort()  # name order on every file system, as Windows lists them
             for name in sorted(files):
                 full = os.path.join(dirpath, name)
                 rel = os.path.relpath(full, root).replace("\\", "/")
