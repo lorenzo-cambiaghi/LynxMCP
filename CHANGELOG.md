@@ -62,7 +62,7 @@ Three more readings followed the order a folder is listed in, which on
 Linux is no order: the decisions in subfolders of `docs/decisions`, the
 secrets found outside a git repository, and the C# audit, which with two
 folders named like the package could pick either. They all go by name
-now, as on Windows.
+now, in the same order on every system.
 
 `uvx lynx-mcp`, the command the MCP Registry gives from `server.json`,
 failed: the package had no script by that name. It has one now. With

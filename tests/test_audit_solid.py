@@ -635,3 +635,18 @@ def test_the_audit_does_not_follow_the_order_a_folder_is_listed_in(tmp_path, mon
     monkeypatch.setattr(Path, "rglob", lambda self, pattern, *a, **k: iter(sorted(real_rglob(self, pattern, *a, **k), reverse=True)))
     assert audit(layer.graph, root, "Pkg") == by_name
     assert by_name[1] == "lib/Pkg"
+
+
+def test_two_folders_named_like_the_package_are_ordered_by_name_alike_on_every_system(tmp_path):
+    """Windows compares paths without case, Linux with it: `B/Pkg` against
+    `a/Pkg` must pick the same folder on both, so the order is the
+    string's, capitals first."""
+    root = tmp_path / "code"
+    for rel in ("a/Pkg/Y.cs", "B/Pkg/X.cs"):
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text(f"namespace N;\npublic class {Path(rel).stem} {{ }}\n", encoding="utf-8")
+    from lynx.audit.solid import audit
+    from lynx.graph import GraphLayer
+    layer = GraphLayer(storage_dir=tmp_path / "graph", codebase_path=root, supported_extensions=[".cs"])
+    layer.rebuild(force=True)
+    assert audit(layer.graph, root, "Pkg")[1] == "B/Pkg"

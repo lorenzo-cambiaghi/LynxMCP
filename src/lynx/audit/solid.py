@@ -158,9 +158,15 @@ class _Codebase:
         return (ns, label[len(ns) + 1:] if ns and label.startswith(ns + ".") else label)
 
 
+def _by_name(path: Path) -> str:
+    """The order a listing is read in, the same on every system: a folder is
+    listed in no order on Linux, and Windows compares paths without case."""
+    return path.as_posix()
+
+
 def _project_refs(root: Path) -> dict:
     refs = {}
-    for csproj in sorted(root.rglob("*.csproj")):
+    for csproj in sorted(root.rglob("*.csproj"), key=_by_name):
         if any(p in ("bin", "obj") for p in csproj.parts):
             continue
         try:
@@ -213,7 +219,7 @@ def audit(G, root: Path, package: str, top_contract: int = 6, repo: Path | None 
     cb = _Codebase(G, root)
     pkg_dir = root / package
     if not pkg_dir.is_dir():
-        hits = sorted(p for p in root.glob(f"*/{package}") if p.is_dir())
+        hits = sorted((p for p in root.glob(f"*/{package}") if p.is_dir()), key=_by_name)
         if not hits:
             raise FileNotFoundError(f"no folder {package!r} under {root}")
         pkg_dir = hits[0]
@@ -289,7 +295,7 @@ def audit(G, root: Path, package: str, top_contract: int = 6, repo: Path | None 
 
     # The package's files, parsed for the facts the graph does not keep.
     facts, usings_of, project_usings = {}, {}, defaultdict(set)
-    for p in sorted(pkg_dir.rglob("*.cs")):
+    for p in sorted(pkg_dir.rglob("*.cs"), key=_by_name):
         if any(part in ("bin", "obj") for part in p.parts):
             continue
         rel = p.relative_to(root).as_posix()
