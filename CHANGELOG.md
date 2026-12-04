@@ -89,6 +89,10 @@ upgrade back.
 `file_context` takes `null` for the fields a hook may leave out, such as
 `new_string` on a `Read`.
 
+The web documentation crawler's default User-Agent linked a repository
+that does not exist. It links Lynx's now, so a site owner who looks it up
+finds the project.
+
 The GitHub release page carries the release's section of this changelog,
 taken by `scripts/release_notes.py`, with the install instructions.
 
