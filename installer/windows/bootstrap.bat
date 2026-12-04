@@ -50,9 +50,24 @@ if not exist "%UV_BIN%" (
     exit /b 1
 )
 
+REM --- read bundled installer version (if present) ---------------------------
+set "BUNDLED_VERSION="
+if exist "%SCRIPT_DIR%VERSION" (
+    set /p BUNDLED_VERSION=<"%SCRIPT_DIR%VERSION"
+)
+set "STAMP_FILE=%DATA_DIR%\.installer_version"
+set "INSTALLED_VERSION="
+if exist "%STAMP_FILE%" (
+    set /p INSTALLED_VERSION=<"%STAMP_FILE%"
+)
+
 REM --- first run: install lynx via uv (downloads ~1 GB once) ---------------
-"%UV_BIN%" tool list 2>nul | findstr /b /c:"lynx" >nul
-if errorlevel 1 (
+set "NEED_INSTALL=0"
+if not exist "%LYNX_BIN%" set "NEED_INSTALL=1"
+"%UV_BIN%" tool list 2>nul | findstr /b /c:"lynx-mcp" >nul
+if errorlevel 1 set "NEED_INSTALL=1"
+
+if "!NEED_INSTALL!"=="1" (
     echo [Lynx] First launch -- setting up. This downloads ~1 GB once and can
     echo        take several minutes. Subsequent launches are instant.
     echo.
@@ -63,8 +78,24 @@ if errorlevel 1 (
         pause >nul
         exit /b 1
     )
+    if defined BUNDLED_VERSION (
+        >"%STAMP_FILE%" echo !BUNDLED_VERSION!
+    )
     echo.
     echo [Lynx] Core install complete.
+) else if defined BUNDLED_VERSION if not "!BUNDLED_VERSION!"=="!INSTALLED_VERSION!" (
+    echo [Lynx] Updating Lynx environment to v!BUNDLED_VERSION!...
+    echo.
+    "%UV_BIN%" tool upgrade "%LYNX_PKG%"
+    if errorlevel 1 (
+        echo.
+        echo [Lynx] Warning: could not upgrade right now ^(offline?^); launching existing install.
+        echo.
+    ) else (
+        >"%STAMP_FILE%" echo !BUNDLED_VERSION!
+        echo.
+        echo [Lynx] Update complete.
+    )
 )
 
 if not exist "%LYNX_BIN%" (

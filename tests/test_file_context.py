@@ -294,6 +294,9 @@ def test_the_tool_answers_for_indexed_files_only_and_never_fails(tmp_path):
 
     text = _context(_call(m, file_path=str(tmp_path / "core" / "engine.py"), tool="Read", session="s1"))
     assert text.startswith("Lynx on core/engine.py:")
+    # Optional hook parameters may arrive as JSON null (e.g. new_string on Read).
+    assert _call(m, file_path=str(tmp_path / "core" / "engine.py"), tool="Read", session="s1", new_string=None) == "{}"
+    assert _call(m, file_path=None, tool="Read", session=None, new_string=None) == "{}"
     assert _call(m, file_path=str(tmp_path / "notes.txt"), tool="Read", session="s1") == "{}"
     assert _call(m, file_path=str(tmp_path / "node_modules" / "lib.py"), tool="Read", session="s1") == "{}"
     assert _call(m, file_path=str(tmp_path / "elsewhere.py"), tool="Read", session="s1") == "{}"

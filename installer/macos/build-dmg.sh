@@ -49,6 +49,7 @@ sed "s/__VERSION__/$VERSION/g" "$SCRIPT_DIR/Info.plist.template" \
 # --- executable + bootstrap -------------------------------------------------
 cp "$SCRIPT_DIR/launcher.sh"  "$APP/Contents/MacOS/Lynx"
 cp "$SCRIPT_DIR/bootstrap.sh" "$APP/Contents/Resources/bootstrap.sh"
+printf '%s' "$VERSION" > "$APP/Contents/Resources/VERSION"
 chmod +x "$APP/Contents/MacOS/Lynx" "$APP/Contents/Resources/bootstrap.sh"
 
 # --- bundle uv binaries -----------------------------------------------------

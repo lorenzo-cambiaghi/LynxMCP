@@ -12,6 +12,32 @@ is 1,588 characters shorter in every profile (`core` 5.0k, `standard`
 12.6k, `full` 20.8k), and a client with no hooks no longer sees them.
 `why` says when to ask it and which tools answer the questions next to it.
 
+### Fixed
+
+`uvx lynx-mcp`, the command the MCP Registry gives from `server.json`,
+failed: the package had no script by that name. It has one now. With
+arguments it is `lynx`. With none it serves the config named by
+`RAG_CONFIG_PATH`, or a Lynx `config.json` in the current folder, and
+otherwise the current folder, as `lynx serve .` does. A project's own
+`config.json` is left alone.
+
+A desktop installer run over an older one now upgrades the Lynx it set
+up. `bootstrap.bat` and `bootstrap.sh` compare the installer's version
+with the one recorded in `.installer_version`, run `uv tool upgrade`, and
+start the installed version if that fails, offline for instance. On
+macOS the check for an existing install used `\b`, which BSD `grep` does
+not know, so every launch reinstalled. `lynx update` recognizes an
+install made by the desktop installer, under `Lynx/uv/tools/`, instead of
+upgrading it with the system's `uv`, which does not manage it, and on
+Windows a running `lynx-mcp` counts among the processes that hold an
+upgrade back.
+
+`file_context` takes `null` for the fields a hook may leave out, such as
+`new_string` on a `Read`.
+
+The GitHub release page carries the release's section of this changelog,
+taken by `scripts/release_notes.py`, with the install instructions.
+
 ## 1.15.0 - 2026-12-03
 
 Upgrading from 1.14.0: the first start re-chunks the C and C++ files of
@@ -178,7 +204,7 @@ key assigned a literal that is long and varied enough and no placeholder.
 It reads what git tracks or would add, so a `.env` git ignores stays out,
 and with `--history` every line every commit added on every branch, saying
 which secrets are gone from the tree but were pushed all the same. A value
-is never printed, only its first four characters and its length. A line
+is never printed, not even its first characters or its length. A line
 marked `nosec`, `gitleaks:allow` or `lynx:allow` is skipped and counted,
 and `--update-baseline` writes the fingerprints of the secrets found into
 `.lynx-secrets-baseline.json`, after which they are listed apart and no

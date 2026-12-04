@@ -610,24 +610,28 @@ def _register_search_tools(mcp, manager):
 
     @mcp.tool(name="file_context", description=_tool_desc("file_context"), annotations=_ANN_READ)
     def _file_context(
-        file_path: Annotated[str, Field(description=_param("file_context.file_path"))] = "",
-        tool: Annotated[str, Field(description=_param("file_context.tool"))] = "",
-        session: Annotated[str, Field(description=_param("file_context.session"))] = "",
-        new_string: Annotated[str, Field(description=_param("file_context.new_string"))] = "",
+        file_path: Annotated[str | None, Field(description=_param("file_context.file_path"))] = "",
+        tool: Annotated[str | None, Field(description=_param("file_context.tool"))] = "",
+        session: Annotated[str | None, Field(description=_param("file_context.session"))] = "",
+        new_string: Annotated[str | None, Field(description=_param("file_context.new_string"))] = "",
     ) -> str:
         # Called by Claude Code's PostToolUse hook on Read and the edit tools
         # (type mcp_tool), not by the model: see file_context.py. Whatever
         # goes wrong, the answer is "{}" and the agent goes on unaware.
         from .file_context import EDIT_TOOLS, decide
         try:
-            found = _source_file(manager, file_path) if file_path else None
+            fp = file_path or ""
+            tool_name = tool or ""
+            session_id = session or ""
+            added = new_string or ""
+            found = _source_file(manager, fp) if fp else None
             if not found:
                 return "{}"
             name, rel, _target = found
             backend = manager.backends[name]
-            return decide(tool, rel, session, backend.session_log(),
-                          lambda: backend.file_context(rel, for_edit=tool in EDIT_TOOLS),
-                          symbols=lambda: backend.edited_symbols(rel, new_string))
+            return decide(tool_name, rel, session_id, backend.session_log(),
+                          lambda: backend.file_context(rel, for_edit=tool_name in EDIT_TOOLS),
+                          symbols=lambda: backend.edited_symbols(rel, added))
         except Exception as e:
             print(f"[server] file_context: nothing added ({e})", file=sys.stderr)
             return "{}"

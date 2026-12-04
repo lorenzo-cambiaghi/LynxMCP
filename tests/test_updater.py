@@ -48,10 +48,12 @@ def test_blocking_processes_only_on_windows_and_not_self():
         (15, 1, r'"C:\Program Files\Git\bin\bash.exe" -c "python -m lynx serve ."'),
         (16, 1, r'"C:\Python312\python.exe" -m lynx.integrity C:\store'),
         (14, 1, "powershell -Command Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*lynx*' }"),
+        (17, 1, "uvx lynx-mcp"),
+        (18, 1, r"C:\Users\me\.local\bin\lynx-mcp.exe"),
         (99, 1, r"C:\uv\tools\lynx-mcp\Scripts\python.exe -m lynx update"),
     ]
     found = blocking_processes(platform="win32", lister=lambda: rows, own_pids={99})
-    assert [p.pid for p in found] == [10, 11, 12, 16]
+    assert [p.pid for p in found] == [10, 11, 12, 16, 17, 18]
     assert blocking_processes(platform="linux", lister=lambda: rows, own_pids=set()) == []
 
 
@@ -110,6 +112,22 @@ def test_detect_install_method_variants(tmp_path):
     )
     assert inst.method == "installer"
     assert inst.can_auto_upgrade is False
+
+    win_inst = detect_install_method(
+        executable=r"C:\Users\me\AppData\Local\Lynx\uv\tools\lynx-mcp\Scripts\python.exe",
+        package_file=str(fake_pkg),
+        which=lambda name: "C:/bin/uv.exe" if name == "uv" else None,
+    )
+    assert win_inst.method == "installer"
+    assert win_inst.can_auto_upgrade is False
+
+    mac_inst = detect_install_method(
+        executable="/Users/me/Library/Application Support/Lynx/uv/tools/lynx-mcp/bin/python",
+        package_file=str(fake_pkg),
+        which=lambda name: "/opt/homebrew/bin/uv" if name == "uv" else None,
+    )
+    assert mac_inst.method == "installer"
+    assert mac_inst.can_auto_upgrade is False
 
     pip_env = detect_install_method(
         executable="/opt/venv/bin/python",

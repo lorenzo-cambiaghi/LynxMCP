@@ -59,6 +59,9 @@ Name: "desktopicon"; Description: "Create a &desktop shortcut"; GroupDescription
 [Files]
 Source: "uv.exe";        DestDir: "{app}"; Flags: ignoreversion
 Source: "bootstrap.bat"; DestDir: "{app}"; Flags: ignoreversion
+#if FileExists("VERSION")
+Source: "VERSION";       DestDir: "{app}"; Flags: ignoreversion
+#endif
 #if FileExists("Lynx.ico")
 Source: "Lynx.ico";      DestDir: "{app}"; Flags: ignoreversion
 #endif

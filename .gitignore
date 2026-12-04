@@ -77,3 +77,6 @@ benchmarks/_*.log
 # batch of work. They name other products and local paths; what they asked
 # for is in the code and the CHANGELOG.
 /tasks/
+
+# Generated during Windows installer builds in CI.
+/installer/windows/VERSION

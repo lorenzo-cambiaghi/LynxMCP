@@ -64,15 +64,41 @@ cat <<'BANNER'
 BANNER
 echo
 
+# --- read bundled installer version (if present) ----------------------------
+BUNDLED_VERSION=""
+if [ -f "$RES_DIR/VERSION" ]; then
+    BUNDLED_VERSION="$(tr -d '[:space:]' < "$RES_DIR/VERSION")"
+fi
+STAMP_FILE="$DATA_DIR/.installer_version"
+INSTALLED_VERSION=""
+if [ -f "$STAMP_FILE" ]; then
+    INSTALLED_VERSION="$(tr -d '[:space:]' < "$STAMP_FILE")"
+fi
+
 # --- first run: install lynx via uv (downloads ~1 GB once) ------------------
-if ! "$UV_BIN" tool list 2>/dev/null | grep -q '^lynx\b'; then
+if [ ! -x "$LYNX_BIN" ] || ! "$UV_BIN" tool list 2>/dev/null | grep -Eq '^lynx(-mcp)?([[:space:]]|$)'; then
     echo "[Lynx] First launch — setting up (this downloads ~1 GB once and"
     echo "       can take several minutes on a slow connection). Subsequent"
     echo "       launches are instant."
     echo
     "$UV_BIN" tool install --force "$LYNX_PKG"
+    if [ -n "$BUNDLED_VERSION" ]; then
+        printf '%s' "$BUNDLED_VERSION" > "$STAMP_FILE"
+    fi
     echo
     echo "[Lynx] Core install complete."
+elif [ -n "$BUNDLED_VERSION" ] && [ "$BUNDLED_VERSION" != "$INSTALLED_VERSION" ]; then
+    echo "[Lynx] Updating Lynx environment to v$BUNDLED_VERSION..."
+    echo
+    if "$UV_BIN" tool upgrade "$LYNX_PKG"; then
+        printf '%s' "$BUNDLED_VERSION" > "$STAMP_FILE"
+        echo
+        echo "[Lynx] Update complete."
+    else
+        echo
+        echo "[Lynx] Warning: could not upgrade right now (offline?); launching existing install."
+        echo
+    fi
 fi
 
 if [ ! -x "$LYNX_BIN" ]; then

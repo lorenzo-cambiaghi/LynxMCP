@@ -163,6 +163,9 @@ webdoc-js = [
 
 [project.scripts]
 lynx = "lynx.cli:main"
+# Matches the PyPI distribution name so `uvx lynx-mcp` (as advertised by the
+# MCP Registry and directory listings reading server.json) works directly.
+lynx-mcp = "lynx.cli:main_mcp"
 
 [project.urls]
 Homepage = "https://github.com/lorenzo-cambiaghi/LynxMCP"

@@ -1675,5 +1675,39 @@ def main(argv: Optional[List[str]] = None) -> int:
     return _DISPATCH[command](args)
 
 
+def main_mcp(argv: Optional[List[str]] = None) -> int:
+    """Entry point for the `lynx-mcp` script (same name as the PyPI package,
+    so `uvx lynx-mcp` works out of the box).
+
+    With arguments, delegates to `main`. With no arguments, loads the resolved
+    `config.json` (`RAG_CONFIG_PATH` or `./config.json`) if it exists, else
+    falls back to zero-config `lynx serve .` on the current working directory.
+    """
+    raw = list(sys.argv[1:] if argv is None else argv)
+    if raw:
+        return main(raw)
+    if _lynx_config_to_serve():
+        return main(["serve"])
+    return main(["serve", "."])
+
+
+def _lynx_config_to_serve() -> bool:
+    """A file named by RAG_CONFIG_PATH is served as it is. A `./config.json`
+    is served only if it is Lynx's (every Lynx config has `config_version`):
+    plenty of projects keep a config.json of their own, and `uvx lynx-mcp`
+    started in one must index the project, not exit on that file."""
+    from .config import resolve_config_path
+    path = resolve_config_path()
+    if not path.is_file():
+        return False
+    if os.environ.get("RAG_CONFIG_PATH"):
+        return True
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return isinstance(data, dict) and "config_version" in data
+
+
 if __name__ == "__main__":
     sys.exit(main())

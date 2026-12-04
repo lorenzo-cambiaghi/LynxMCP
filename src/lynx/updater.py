@@ -114,9 +114,13 @@ def detect_install_method(
             notes="Running from a local git checkout; pull the latest commits to update.",
         )
 
-    # 2. Standalone double-click installer bundle (Windows %LOCALAPPDATA%\Lynx or macOS .app).
+    # 2. Standalone double-click installer bundle (Windows %LOCALAPPDATA%\Lynx
+    # or macOS ~/Library/Application Support/Lynx / .app). Checked BEFORE
+    # generic `/uv/tools/` because both desktop bootstrappers install into an
+    # isolated `.../Lynx/uv/tools/` tree that system `uv` does not manage.
     if (
         "/lynxmcp.app/" in exe_low
+        or "/lynx/uv/tools/" in exe_low
         or "/lynx/venv/" in exe_low
         or "/lynx-app/" in exe_low
         or "/programs/lynx/" in exe_low
@@ -258,10 +262,10 @@ class RunningProcess:
     command_line: str
 
 
-# `python -m lynx ...`, `lynx serve` / `lynx manager` through the launcher,
-# or `uvx --from lynx-mcp ...`.
+# `python -m lynx ...`, `lynx serve` / `lynx manager`, `lynx-mcp`,
+# or `uvx (--from) lynx-mcp ...`.
 _LYNX_CMDLINE = re.compile(
-    r"(?:-m\s+lynx\b|[\\/]lynx(?:\.exe)?\"?\s+(?:serve|manager)\b|--from\s+lynx-mcp)",
+    r"(?:-m\s+lynx\b|[\\/]lynx(?:\.exe)?\"?\s+(?:serve|manager)\b|(?:^|[\\/\s\"])lynx-mcp(?:\.exe)?(?:\s|\"|$)|--from\s+lynx-mcp)",
     re.IGNORECASE,
 )
 
@@ -325,7 +329,7 @@ def _runs_lynx_code(cmd: str) -> bool:
     name = exe.replace("\\", "/").rsplit("/", 1)[-1].lower()
     if name.endswith(".exe"):
         name = name[:-4]
-    if not (name.startswith("python") or name in ("lynx", "uvx", "uv")):
+    if not (name.startswith("python") or name in ("lynx", "lynx-mcp", "uvx", "uv")):
         return False
     return bool(_LYNX_CMDLINE.search(cmd))
 

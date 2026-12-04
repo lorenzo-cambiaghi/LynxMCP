@@ -221,3 +221,117 @@ def test_cli_serve_rejects_missing_path(tmp_path, capsys):
     rc = cli_main(["serve", str(tmp_path / "missing")])
     assert rc == 2
     assert "does not exist" in capsys.readouterr().err
+
+
+def test_main_mcp_falls_back_to_zero_config_when_no_config_file(tmp_path, monkeypatch):
+    from lynx.cli import main_mcp
+
+    repo = tmp_path / "demo-project"
+    repo.mkdir()
+    (repo / "app.py").write_text("x = 1\n", encoding="utf-8")
+    monkeypatch.chdir(repo)
+    monkeypatch.delenv("RAG_CONFIG_PATH", raising=False)
+
+    captured = {}
+
+    def _fake_run_server(config_path=None, profile=None, sources=None, *, config=None, http_port=None):
+        captured["config_path"] = config_path
+        captured["config"] = config
+
+    import lynx.server as server_mod
+    monkeypatch.setattr(server_mod, "run_server", _fake_run_server)
+
+    rc = main_mcp([])
+    assert rc == 0
+    assert captured["config_path"] is None
+    assert captured["config"] is not None
+    assert "demo_project" in captured["config"].sources
+
+
+def test_main_mcp_uses_existing_config_when_present(tmp_path, monkeypatch):
+    from lynx.cli import main_mcp
+
+    cfg_file = tmp_path / "config.json"
+    cfg_file.write_text("{}", encoding="utf-8")
+    monkeypatch.setenv("RAG_CONFIG_PATH", str(cfg_file))
+
+    captured = {}
+
+    def _fake_run_server(config_path=None, profile=None, sources=None, *, config=None, http_port=None):
+        captured["config_path"] = config_path
+        captured["config"] = config
+
+    import lynx.server as server_mod
+    monkeypatch.setattr(server_mod, "run_server", _fake_run_server)
+
+    rc = main_mcp([])
+    assert rc == 0
+    assert captured["config"] is None
+    assert captured["config_path"] is None
+
+
+def test_main_mcp_serves_a_cwd_config_json_only_if_it_is_lynx(tmp_path, monkeypatch):
+    from lynx.cli import main_mcp
+
+    repo = tmp_path / "web-app"
+    repo.mkdir()
+    (repo / "app.py").write_text("x = 1\n", encoding="utf-8")
+    monkeypatch.chdir(repo)
+    monkeypatch.delenv("RAG_CONFIG_PATH", raising=False)
+
+    captured = {}
+
+    def _fake_run_server(config_path=None, profile=None, sources=None, *, config=None, http_port=None):
+        captured["config"] = config
+
+    import lynx.server as server_mod
+    monkeypatch.setattr(server_mod, "run_server", _fake_run_server)
+
+    # The project's own config.json is not Lynx's: index the project.
+    (repo / "config.json").write_text('{"port": 3000}', encoding="utf-8")
+    assert main_mcp([]) == 0
+    assert "web_app" in captured["config"].sources
+
+    # A Lynx config.json in the folder is served as the config.
+    (repo / "config.json").write_text('{"config_version": 2, "sources": {}}', encoding="utf-8")
+    assert main_mcp([]) == 0
+    assert captured["config"] is None
+
+
+def test_main_mcp_forwards_explicit_args(tmp_path, monkeypatch):
+    from lynx.cli import main_mcp
+
+    repo = tmp_path / "other"
+    repo.mkdir()
+    (repo / "a.py").write_text("x = 1\n", encoding="utf-8")
+
+    captured = {}
+
+    def _fake_run_server(config_path=None, profile=None, sources=None, *, config=None, http_port=None):
+        captured["config"] = config
+
+    import lynx.server as server_mod
+    monkeypatch.setattr(server_mod, "run_server", _fake_run_server)
+
+    rc = main_mcp(["serve", str(repo)])
+    assert rc == 0
+    assert "other" in captured["config"].sources
+
+
+def test_pyproject_exposes_script_matching_server_json_identifier():
+    import json
+    try:
+        import tomllib
+    except ModuleNotFoundError:  # Python 3.10
+        tomllib = None
+
+    root = Path(__file__).resolve().parents[1]
+    server_meta = json.loads((root / "server.json").read_text(encoding="utf-8"))
+    pypi_id = server_meta["packages"][0]["identifier"]
+    pyproject_text = (root / "pyproject.toml").read_text(encoding="utf-8")
+    if tomllib is not None:
+        scripts = tomllib.loads(pyproject_text)["project"]["scripts"]
+        assert pypi_id in scripts
+        assert "lynx" in scripts
+    else:
+        assert f"{pypi_id} =" in pyproject_text
