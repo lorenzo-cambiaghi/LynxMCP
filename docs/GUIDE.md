@@ -2220,17 +2220,18 @@ layers the tools in three profiles:
 
 | Profile | Tools | Size of `tools/list` |
 |---|---|---|
-| `core` | search, describe_symbol, module_summary, find_usages, impact, prompt_hook, read_guard, file_context | 6.6k characters, about 1,650 tokens |
-| `standard` (default) | core + find_definition, find_similar, graph_query, repo_overview, search_diff, history, change_risk, why, recipe | 14.0k characters, about 3,500 tokens |
-| `full` | all 27, adding deep_search, find_tests_for, export_graph, health, dead_code, doc_drift, feedback and the maintenance tools | 22.3k characters, about 5,560 tokens |
+| `core` | search, describe_symbol, module_summary, find_usages, impact, prompt_hook, read_guard, file_context | 5.0k characters, about 1,260 tokens |
+| `standard` (default) | core + find_definition, find_similar, graph_query, repo_overview, search_diff, history, change_risk, why, recipe | 12.6k characters, about 3,140 tokens |
+| `full` | every tool, adding deep_search, find_tests_for, export_graph, health, dead_code, doc_drift, feedback and the maintenance tools | 20.8k characters, about 5,210 tokens |
 
 Measured with a codebase source, graph and git enabled. Before the
 profiles existed the list weighed 30.7k characters, about 7,700 tokens.
 `prompt_hook`, `read_guard` and `file_context` are in every profile because
 the [prompt hook](#the-prompt-hook), the [read guard](#the-read-guard) and
-the [file context hook](#the-file-context-hook) call them; the model is told
-not to. Claude Code defers MCP tools, so there they
-cost their names only.
+the [file context hook](#the-file-context-hook) call them, but they are not
+in `tools/list`: a Claude Code hook calls its tool by name, so the model
+never reads their definitions and a client with no hooks never sees them.
+The sizes above leave them out.
 
 Pick a profile in `config.json`, on the command line, or in the
 environment. The command line wins, then the variable, then the file:

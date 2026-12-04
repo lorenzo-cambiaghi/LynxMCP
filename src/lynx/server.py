@@ -94,7 +94,7 @@ _ANN_WRITE_FILE = ToolAnnotations(
 
 from .tool_docs import desc as _tool_desc, param as _param
 from .tool_profiles import (
-    ALWAYS_LOAD, DEFAULT_PROFILE, PROFILES, ToolProfileError, available_tools,
+    ALWAYS_LOAD, DEFAULT_PROFILE, HOOK_TOOLS, PROFILES, ToolProfileError, available_tools,
     select_tools, validate_profile,
 )
 
@@ -384,9 +384,11 @@ def _compose_instructions(manager, tools, profile, *, detail: str) -> str:
                 "only one source qualifies, or on `search` to search everything. "
             )
     if tools is not None and profile is not None:
-        every = available_tools(**caps)
-        if len(tools) < len(every):
-            parts.append(f"Tool profile '{profile}' ({len(tools)} of {len(every)} tools; "
+        # Counted as the client sees them: the hooks' tools are not listed.
+        listed = [t for t in tools if t not in HOOK_TOOLS]
+        every = [t for t in available_tools(**caps) if t not in HOOK_TOOLS]
+        if len(listed) < len(every):
+            parts.append(f"Tool profile '{profile}' ({len(listed)} of {len(every)} tools; "
                          "the rest with `--profile full`). ")
     parts.append("Full playbook: the `lynx://guide` resource. ")
     if has("feedback"):
@@ -1297,6 +1299,23 @@ class LynxServer(FastMCP):
         self._mcp_server.version = package_version()
         self._offload = False
         self._limiters: dict = {}
+        self._unlist_hook_tools()
+
+    def _unlist_hook_tools(self) -> None:
+        """`tools/list` without HOOK_TOOLS, which stay callable by name. The
+        SDK's own handler still runs first: the cache it checks a call against
+        holds them too, so a hook's call (one per file read) neither lists
+        every tool again nor logs "not listed"."""
+        from mcp import types
+        handlers = self._mcp_server.request_handlers
+        every = handlers[types.ListToolsRequest]
+
+        async def listed(req):
+            result = await every(req)
+            tools = [t for t in result.root.tools if t.name not in HOOK_TOOLS]
+            return types.ServerResult(result.root.model_copy(update={"tools": tools}))
+
+        handlers[types.ListToolsRequest] = listed
 
     def offload_sync_tools(self) -> None:
         """Run the sync tools registered from now on in worker threads. FastMCP
@@ -1579,8 +1598,10 @@ def run_server(config_path=None, profile: str | None = None, sources=None, *, co
         mcp, profile_name, config.tools.include, config.tools.exclude,
     )
     mcp.hidden_tools = {name: hidden_tool_message(name, profile_name) for name in dropped}
+    hooks = [n for n in kept if n in HOOK_TOOLS]
     print(
-        f"[server] tool profile {profile_name!r}: {len(kept)} tools"
+        f"[server] tool profile {profile_name!r}: {len(kept) - len(hooks)} tools listed"
+        + (f", {len(hooks)} more for the hooks, called by name" if hooks else "")
         + (f", not loaded: {', '.join(dropped)}" if dropped else ""),
         file=sys.stderr,
     )

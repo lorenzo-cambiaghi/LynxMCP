@@ -135,7 +135,9 @@ TOOL_DESCRIPTIONS = {
     "why": (
         "Why the code is shaped this way: decisions the repository records (files like "
         "docs/decisions/0003-x.md, WHY: and DECISION: comments) governing a file, folder or "
-        "symbol, or matching words. Empty: what is in force, needs review or is stale."
+        "symbol, or matching words. Empty: what is in force, needs review or is stale. "
+        "Ask it before changing how something is designed; what a symbol does is "
+        "describe_symbol, who changed it and when is history."
     ),
     "dead_code": (
         "Functions, methods and types nothing reaches: no call, type use or base in "

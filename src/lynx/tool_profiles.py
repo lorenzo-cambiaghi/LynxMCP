@@ -72,6 +72,14 @@ CORE_TOOLS: Tuple[str, ...] = (
     "impact",
 )
 
+# The tools only Claude Code's hooks call (type mcp_tool), never the model.
+# They are registered and answer a call by name, but are not in tools/list:
+# there every session paid for them on every turn (1,588 characters, a quarter
+# of `core`), and every client but Claude Code had no use for them. Claude
+# Code calls a hook's tool whether it is listed or not (probed 2026-12-03,
+# Claude Code 2.1.335).
+HOOK_TOOLS: Tuple[str, ...] = ("prompt_hook", "read_guard", "file_context")
+
 STANDARD_TOOLS: Tuple[str, ...] = CORE_TOOLS + (
     "find_definition",
     # "Does this already exist?" asked with a draft in hand: the best answer

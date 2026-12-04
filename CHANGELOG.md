@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+The three tools Claude Code's hooks call, `prompt_hook`, `read_guard` and
+`file_context`, are no longer in `tools/list`. A hook calls its tool by
+name whether it is listed or not, so the hooks work as before, and the
+model no longer reads three definitions it was told not to use: the list
+is 1,588 characters shorter in every profile (`core` 5.0k, `standard`
+12.6k, `full` 20.8k), and a client with no hooks no longer sees them.
+`why` says when to ask it and which tools answer the questions next to it.
+
 ## 1.15.0 - 2026-12-03
 
 Upgrading from 1.14.0: the first start re-chunks the C and C++ files of

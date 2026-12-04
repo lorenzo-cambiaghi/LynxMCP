@@ -25,7 +25,7 @@
       "top_n_before_rerank": 30
     }
   },
-  "_tools_comment": "Which MCP tools `lynx serve` registers: core (8), standard (17, the default) or full (27). Every tool definition sits in the client's context on every turn, so smaller is cheaper. `include` / `exclude` adjust a profile by tool name; `lynx serve --profile` and the LYNX_TOOL_PROFILE variable override this block.",
+  "_tools_comment": "Which MCP tools `lynx serve` registers: core (8), standard (17, the default) or full (27), of which `tools/list` shows all but the three Claude Code's hooks call by name. Every tool definition sits in the client's context on every turn, so smaller is cheaper. `include` / `exclude` adjust a profile by tool name; `lynx serve --profile` and the LYNX_TOOL_PROFILE variable override this block.",
   "tools": {
     "profile": "standard",
     "include": [],

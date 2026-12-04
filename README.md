@@ -169,7 +169,7 @@ Single-shot retrieval quality on three public codebases in three languages, usin
 **Key takeaways:**
 - **Behavioural queries (Django, Json.NET):** Lynx puts the right file first far more often (**70% vs 45%** on Django, **67% vs 33%** on Json.NET) because it matches intent, not just literal tokens.
 - **Exact-name queries (Guava):** when class names like `BloomFilter` or `RateLimiter` already match the question's wording, keyword grep edges ahead, and the two work best side by side.
-- **Compact context:** `search(outline=true)` returns signatures and first doc lines instead of full bodies (**2.4× smaller**, [measured](docs/OUTLINE.md)), and three tool profiles keep schema overhead bounded (`core`: 6.6k chars, `standard`: 14.0k, `full`: 22.3k).
+- **Compact context:** `search(outline=true)` returns signatures and first doc lines instead of full bodies (**2.4× smaller**, [measured](docs/OUTLINE.md)), and three tool profiles keep schema overhead bounded (`core`: 5.0k chars, `standard`: 12.6k, `full`: 20.8k).
 
 <details>
 <summary><b>Commands to reproduce all three benchmarks</b></summary>
@@ -246,9 +246,9 @@ The tool surface is fixed regardless of how many sources you configure, split in
 
 | Profile | Tools | Schema size |
 |---|---|---|
-| `core` (8) | `search`, `describe_symbol`, `module_summary`, `find_usages`, `impact`, plus the three hook tools (`prompt_hook`, `read_guard`, `file_context`) | ~1,650 tokens |
-| `standard` (17, default) | `core` + `find_definition`, `find_similar`, `graph_query`, `repo_overview`, `search_diff`, `history`, `change_risk`, `why`, `recipe` | ~3,500 tokens |
-| `full` (27) | `standard` + `deep_search`, `find_tests_for`, `export_graph`, `health`, `dead_code`, `doc_drift`, `feedback`, `list_sources`, `get_rag_status`, `update_source_index` | ~5,560 tokens |
+| `core` (8) | `search`, `describe_symbol`, `module_summary`, `find_usages`, `impact`, plus the three hook tools (`prompt_hook`, `read_guard`, `file_context`), which Claude Code's hooks call by name and `tools/list` leaves out | ~1,260 tokens |
+| `standard` (17, default) | `core` + `find_definition`, `find_similar`, `graph_query`, `repo_overview`, `search_diff`, `history`, `change_risk`, `why`, `recipe` | ~3,140 tokens |
+| `full` (27) | `standard` + `deep_search`, `find_tests_for`, `export_graph`, `health`, `dead_code`, `doc_drift`, `feedback`, `list_sources`, `get_rag_status`, `update_source_index` | ~5,210 tokens |
 
 Select a profile with `--profile core|standard|full`, `LYNX_TOOL_PROFILE`, or `tools.profile` / `tools.include` in `config.json`. Every tool is also a CLI subcommand (`lynx search ...`, `lynx find-definition ApplyDamage`, `lynx impact ApplyDamage`, `lynx graph query --op callers --symbol ApplyDamage`) with `--json` for scripts.
 

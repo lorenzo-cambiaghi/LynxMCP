@@ -58,9 +58,9 @@ class _Manager:
                 for n, b in self.backends.items()]
 
 
-def _register_all(manager):
+def _register_all(manager, server=FastMCP):
     """The same four registrar calls `run_server` makes."""
-    mcp = FastMCP("profiles")
+    mcp = server("profiles")
     _register_search_tools(mcp, manager)
     _register_global_tools(mcp, manager)
     if any(b.graph is not None for b in manager.backends.values()):
@@ -71,10 +71,16 @@ def _register_all(manager):
     return mcp
 
 
+def _listed(mcp) -> list:
+    """What a client gets for tools/list: the protocol's handler, not
+    FastMCP's method, which LynxServer leaves with the hooks' tools in."""
+    from mcp import types
+    return asyncio.run(mcp._mcp_server.request_handlers[types.ListToolsRequest](None)).root.tools
+
+
 def _wire(mcp) -> str:
     """The tools/list payload as the SDK puts it on the wire (no null keys)."""
-    tools = asyncio.run(mcp.list_tools())
-    return json.dumps([t.model_dump(mode="json", exclude_none=True) for t in tools])
+    return json.dumps([t.model_dump(mode="json", exclude_none=True) for t in _listed(mcp)])
 
 
 # ---------------------------------------------------------------------------
@@ -153,7 +159,7 @@ def test_instructions_and_guide_name_only_the_tools_the_client_has():
     mgr = _Manager({"demo": _Backend()})
     core = list(tp.CORE_TOOLS)
     text = _build_instructions(mgr, core, "core")
-    assert "Tool profile 'core' (8 of 27 tools" in text
+    assert "Tool profile 'core' (5 of 24 tools" in text, "counted as listed: the hooks' tools are not"
     # A tool the client cannot call is not named at all.
     assert "deep_search" not in text and "find_definition" not in text
     assert "find_usages" in text and "describe_symbol" in text
@@ -272,14 +278,17 @@ def test_config_tools_block(tmp_path):
 # answers with the recent commits most likely to have brought it: the first
 # question when something broke, on the tool that already reads git (13,991 /
 # 22,251 measured).
-_WIRE_BUDGET = {"core": 6_650, "standard": 14_050, "full": 22_300}
+# 2026-12-03: the hooks' three tools leave tools/list (they stay callable by
+# name, which is all a Claude Code hook needs), and `why` names its siblings
+# (5,030 / 12,561 / 20,834 measured).
+_WIRE_BUDGET = {"core": 5_050, "standard": 12_600, "full": 20_850}
 _MAX_DESCRIPTION = 450
 
 
 @pytest.mark.parametrize("profile", ["core", "standard", "full"])
 def test_tools_list_stays_within_budget(profile):
     mgr = _Manager({"demo": _Backend()})
-    mcp = _register_all(mgr)
+    mcp = _register_all(mgr, LynxServer)
     apply_tool_profile(mcp, profile)
     wire = _wire(mcp)
     assert len(wire) <= _WIRE_BUDGET[profile], (
@@ -290,6 +299,27 @@ def test_tools_list_stays_within_budget(profile):
         # A string-valued "title" is pydantic's generated label; a parameter that
         # happens to be named title would render as `"title": {`, and is fine.
         assert '"title": "' not in schema, f"{tool.name}: schema titles are dead weight"
+
+
+def test_the_hooks_tools_answer_a_call_but_are_not_listed(caplog):
+    """Claude Code's hooks call them by name; the model has no use for them,
+    and a session paid for them on every turn. A hook's call must not miss
+    the SDK's cache either: that lists every tool again and logs a warning,
+    once per file read."""
+    import logging
+    from mcp import types
+    mgr = _Manager({"demo": _Backend()})
+    mcp = _register_all(mgr, LynxServer)
+    apply_tool_profile(mcp, "core")
+    listed = {t.name for t in _listed(mcp)}
+    assert "search" in listed and not listed & set(tp.HOOK_TOOLS)
+    assert set(tp.HOOK_TOOLS) <= set(mcp._tool_manager._tools), "registered: a hook calls them by name"
+    call = types.CallToolRequest(method="tools/call",
+                                 params=types.CallToolRequestParams(name="read_guard", arguments={}))
+    with caplog.at_level(logging.DEBUG, logger="mcp"):
+        out = asyncio.run(mcp._mcp_server.request_handlers[types.CallToolRequest](call))
+    assert not out.root.isError, out
+    assert "not listed" not in caplog.text and "cache miss" not in caplog.text
 
 
 def test_calling_a_hidden_tool_names_the_profile_and_the_fix():
