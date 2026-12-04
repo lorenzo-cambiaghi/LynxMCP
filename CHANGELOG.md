@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.16.0 - 2026-12-04
 
 Upgrading from 1.15.0: if you turned on the distill hook and allowed
 `Bash(lynx distill:*)`, as the 1.15.0 guide said, take that rule out and
