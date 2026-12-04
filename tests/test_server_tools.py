@@ -229,9 +229,10 @@ def test_find_definition_ambiguous_source_lists_candidates():
 def test_tool_annotations():
     mgr = FakeManager({"a": FakeBackend(graph=object(), git=True)})
     tools = _tools(_register_everything(mgr))
-    # Tools that are not pure reads: index rebuild, feedback log append, and
-    # export_graph (writes a graph view file to disk).
-    rebuild_or_write = {"update_source_index", "feedback", "export_graph"}
+    # Tools that are not pure reads: index rebuild, feedback log append,
+    # export_graph (writes a graph view file to disk) and health (`mark` saves
+    # a verdict on a finding).
+    rebuild_or_write = {"update_source_index", "feedback", "export_graph", "health"}
     for name, tool in tools.items():
         ann = tool.annotations
         assert ann is not None, f"{name} has no annotations"

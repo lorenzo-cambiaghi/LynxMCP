@@ -271,7 +271,7 @@ PARAM_DESCRIPTIONS = {
     "health.target": "Folder to rank; empty for the whole source.",
     "health.days": "Window of commits, in days.",
     "health.view": "hotspots; queue: what to fix first; findings: all, with ids; plans: refactorings.",
-    "health.mark": "'ID STATUS [note]': acknowledged, false_positive, resolved or open.",
+    "health.mark": "Saves 'ID STATUS [note]': acknowledged, false_positive, resolved or open.",
 }
 
 

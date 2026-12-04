@@ -281,6 +281,8 @@ def test_config_tools_block(tmp_path):
 # 2026-12-03: the hooks' three tools leave tools/list (they stay callable by
 # name, which is all a Claude Code hook needs), and `why` names its siblings
 # (5,030 / 12,561 / 20,834 measured).
+# 2026-12-04: health's `mark` says it saves, and health is no longer
+# annotated read-only (full 20,841 measured).
 _WIRE_BUDGET = {"core": 5_050, "standard": 12_600, "full": 20_850}
 _MAX_DESCRIPTION = 450
 

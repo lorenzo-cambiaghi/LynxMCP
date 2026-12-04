@@ -39,6 +39,11 @@ file it keeps (held open by an antivirus, say) left the verdicts in a
 folder beside the store, and the next start began with none. Every file
 moved aside now goes back when anything in the reset fails.
 
+`health` was annotated read-only, but with `mark` it saves a verdict on a
+finding. Its annotation now says it writes, locally and without
+destroying anything, and the description of `mark` says it saves. A
+client that runs read-only tools without asking now asks for it.
+
 `uvx lynx-mcp`, the command the MCP Registry gives from `server.json`,
 failed: the package had no script by that name. It has one now. With
 arguments it is `lynx`. With none it serves the config named by

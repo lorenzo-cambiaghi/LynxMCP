@@ -76,7 +76,8 @@ _ANN_FEEDBACK = ToolAnnotations(
     idempotentHint=False, openWorldHint=False,
 )
 # export_graph WRITES a file to disk (not read-only), but deterministically and
-# non-destructively (it only creates/overwrites its own report file).
+# non-destructively (it only creates/overwrites its own report file). health
+# too, when `mark` saves a verdict on a finding in the source's local store.
 _ANN_WRITE_FILE = ToolAnnotations(
     readOnlyHint=False, destructiveHint=False,
     idempotentHint=True, openWorldHint=False,
@@ -1191,7 +1192,7 @@ def _register_combined_tools(mcp, manager, *, has_graph: bool = False):
     if any(_has_git_and_graph(b) for b in manager.backends.values()):
         _desc_health = _tool_desc("health")
 
-        @mcp.tool(name="health", description=_desc_health, annotations=_ANN_READ)
+        @mcp.tool(name="health", description=_desc_health, annotations=_ANN_WRITE_FILE)
         def _health(
             target: Annotated[str, Field(description=_param("health.target"))] = "",
             source: _SourceArg = None,
