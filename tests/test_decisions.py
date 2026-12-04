@@ -350,6 +350,79 @@ def test_the_backend_never_reads_a_long_history_for_the_hook(tmp_path):
     assert [d["id"] for d in b.why("src/lynx/history.py")["decisions"]] == ["0001"]
 
 
+@pytest.mark.skipif(shutil.which("git") is None, reason="needs git")
+def test_decisions_read_while_the_history_loads_are_read_again_once_it_is_ready(tmp_path):
+    """Read before the history, a decision counts no commits since its
+    date: that list may not stand once the history can count them."""
+    from lynx.sources.codebase import CodebaseBackend
+    root = tmp_path / "repo"
+    (root / "docs" / "decisions").mkdir(parents=True)
+    (root / "docs" / "decisions" / "0001-index-next-to-source.md").write_text(
+        PLAIN.replace("Status: Accepted", "Status: Accepted\nDate: 2026-11-01"), encoding="utf-8")
+    (root / "src" / "lynx" / "sources").mkdir(parents=True)
+    (root / "src" / "lynx" / "history.py").write_text("x = 1\n", encoding="utf-8")
+    _git(root, "init", "-q", "-b", "main")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "start")
+    b = CodebaseBackend.__new__(CodebaseBackend)
+    b.name, b.storage_dir = "demo", tmp_path / "store"
+    b.source_config = {"path": str(root), "git_integration": {"enabled": True}}
+    b._before_read = lambda: None
+    b.graph = None
+    assert b.decisions()[0].commits_since == 0 and not b._git_history().is_ready()
+    b._git_history().update()
+    assert b.decisions()[0].commits_since == 1, "the list read without the history was served"
+
+
+def test_a_failed_or_older_read_for_the_hook_never_stands_for_the_decisions(tmp_path, monkeypatch):
+    """A read that failed in the hook's thread is not "no decisions" to
+    `why`, and a read that began first and ended last does not replace the
+    newer one."""
+    import threading
+    from lynx.sources.codebase import CodebaseBackend
+    root = tmp_path / "repo"
+    (root / "docs" / "decisions").mkdir(parents=True)
+    (root / "docs" / "decisions" / "0001-index-next-to-source.md").write_text(PLAIN, encoding="utf-8")
+    real_read = dec.read_decisions
+
+    def backend():
+        b = CodebaseBackend.__new__(CodebaseBackend)
+        b.name, b.storage_dir = "demo", tmp_path / "store"
+        b.source_config = {"path": str(root)}
+        return b
+
+    def join(b):
+        for job in b._background_reads.values():
+            job.join(30)
+
+    def fails(root):
+        raise OSError("the folder is busy")
+
+    b = backend()
+    monkeypatch.setattr(dec, "read_decisions", fails)
+    assert b.decisions(wait=False) == []
+    join(b)
+    monkeypatch.setattr(dec, "read_decisions", real_read)
+    assert [d.id for d in b.decisions()] == ["0001"], "the failed read was served as no decisions"
+
+    gate, calls = threading.Event(), []
+
+    def first_slow(root):
+        calls.append(root)
+        if len(calls) == 1:
+            gate.wait(30)
+            return []  # what the folder held when this read began
+        return real_read(root)
+
+    b = backend()
+    monkeypatch.setattr(dec, "read_decisions", first_slow)
+    assert b.decisions(wait=False) == []
+    assert [d.id for d in b.decisions()] == ["0001"]
+    gate.set()
+    join(b)
+    assert [d.id for d in b.decisions(wait=False)] == ["0001"], "the older read replaced the newer"
+
+
 def test_the_hook_never_waits_for_the_decisions_or_the_vendor_docs(tmp_path, monkeypatch):
     """A `git grep` of a large repository, or a glob of a dump of thousands
     of pages, is done in a thread: the hook gets what was read last."""

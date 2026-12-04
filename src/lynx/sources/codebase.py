@@ -1808,20 +1808,33 @@ class CodebaseBackend(SourceBackend):
         """The decisions the source records, with their state. With `wait`
         false (the file context hook), what was read last, empty the first
         time, while a thread reads them again: the hook never waits for a
-        `git grep` of the whole repository."""
-        cache = self.__dict__.setdefault("_decisions", {"at": 0.0, "list": None})
-        if cache["list"] is not None and time.time() - cache["at"] <= self._DECISIONS_TTL:
+        `git grep` of the whole repository.
+
+        No first read of a long history is done here (the hook asks), so a
+        list read while the history loads counts no commits since each
+        decision: it serves until the history is ready, not after. A failed
+        read is never served as an empty list, and a read that began before
+        another never replaces it."""
+        cache = self.__dict__.setdefault("_decisions", {
+            "lock": threading.Lock(), "list": None, "at": 0.0, "whole": False,
+            "started": 0, "written": 0, "failed_at": 0.0})
+        history = self._git_history() if self._git_enabled() else None
+        fresh = cache["list"] is not None and time.time() - cache["at"] <= self._DECISIONS_TTL
+        if fresh and (cache["whole"] or history is None or not history.is_ready()):
             return cache["list"]
 
         def read():
             from ..decisions import assess, read_decisions
+            with cache["lock"]:
+                cache["started"] += 1
+                seq = cache["started"]
             root = self.source_config["path"]
-            history = self._git_history() if self._git_enabled() else None
-            if history is not None and not history.is_ready():
-                history = None  # no first read of a long history here: the hook asks
-            cache["list"] = assess(read_decisions(root), root, history=history)
-            cache["at"] = time.time()
-            return cache["list"]
+            whole = history is None or history.is_ready()
+            got = assess(read_decisions(root), root, history=history if whole else None)
+            with cache["lock"]:
+                if seq > cache["written"]:
+                    cache.update({"list": got, "at": time.time(), "whole": whole, "written": seq})
+            return got
 
         if wait:
             return read()
@@ -1831,9 +1844,10 @@ class CodebaseBackend(SourceBackend):
                 read()
             except Exception as e:
                 print(f"[context] {self.name}: no decisions ({e})", file=sys.stderr)
-                cache["list"], cache["at"] = cache["list"] or [], time.time()
+                cache["failed_at"] = time.time()
 
-        self._read_in_background("decisions", quietly)
+        if time.time() - cache["failed_at"] > self._DECISIONS_TTL:
+            self._read_in_background("decisions", quietly)
         return cache["list"] or []
 
     def _read_in_background(self, key: str, read) -> None:

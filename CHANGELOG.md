@@ -27,6 +27,13 @@ path out of the project and none of those options, and an npm script
 named exactly for a test, a build, a lint or a check. Anything else runs
 as typed, under its own permission.
 
+`why` and the wiki could answer from the decisions the file hook read last
+when that list was wrong rather than late. A read that failed in the
+hook's thread stood for 30 seconds as no decisions at all; a list read
+while the history was still loading, which counts no commits since any
+decision, stood after the history was ready; and a read that began first
+and ended last replaced a newer one. None of these is served now.
+
 `uvx lynx-mcp`, the command the MCP Registry gives from `server.json`,
 failed: the package had no script by that name. It has one now. With
 arguments it is `lynx`. With none it serves the config named by
